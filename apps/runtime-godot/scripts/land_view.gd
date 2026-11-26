@@ -494,17 +494,25 @@ static func _hours(value: Variant) -> Array:
 # What the view's own UI (prototype_ui) may show from the buddy's mind, under
 # Plan 14's "public world, private you": its journal lines, its words about each
 # place and thing, and its newest activity. A journal line is kept only when
-# everything about it says the world wrote it: on a place of the land, from one
-# of the land's own activities (or its edge, arrival or waking), with no
-# companion, no letters read, nothing suggested or planned honoured, no
-# purchase, and not at the glowing box (its line to the person). Anything else
-# is left out, with no count. Things are titled by its own name for them (made
-# from the land's data) or by how it describes them, never by a real name, and
-# materials, which it has no words for, are just "something here".
+# its words are the land's own, word for word: one of the lines the land's data
+# has for that place and activity (or for its edge, arrival or waking), alone
+# or with one of the land's pieces after it (a tail, a wonder, a sight, a
+# meeting), the way MindService makes them. A line with anything else in it,
+# whatever its labels say, is left out, with no count; so is one on a
+# companion, letters read, something suggested or planned, a purchase, the
+# glowing box (its line to the person), or a line the model reworded. Things
+# are titled by its own name for them (made by the land's naming) or by how it
+# describes them, never by a real name, and materials, which it has no words
+# for, are just "something here".
 const UI_JOURNAL_MAX := 40
-const UI_LAND_ACTIVITIES := ["edge", "arrive", "wake"]
 const UI_CONSOLE_ACTIVITY := "glowing_box"
-const UI_PRIVATE_KEYS := ["read_letters", "because", "buy_want", "buy_item", "gift", "note", "letter", "chat"]
+# "voiced": a line the language model reworded, from inputs that may include the
+# person, so no longer the world's own words.
+const UI_PRIVATE_KEYS := ["read_letters", "because", "buy_want", "buy_item", "gift", "note", "letter", "chat", "voiced"]
+# The labels of the land's edge, arrival and waking (MindService's LAND_*), and
+# its line for a try with no blocked line of the place's own.
+const UI_LAND_LABELS := {"edge": "went to the edge of what I know", "arrive": "found somewhere new", "wake": "woke up"}
+const UI_BLOCKED_LINE := "I tried to go further than I have been, and turned back."
 
 # {"journal": [{key, t, text, place_id}] newest first, "place_words": {place_id:
 # {text, t, origin_id}}, "item_words": {"<place>/<id>": {kind, title, text, t,
@@ -512,7 +520,8 @@ const UI_PRIVATE_KEYS := ["read_letters", "because", "buy_want", "buy_item", "gi
 static func ui_world_from(profile: Dictionary, land: Dictionary) -> Dictionary:
 	var mind: Dictionary = _dict(profile.get("mind", {}))
 	var place_ids := {}
-	var activity_ids := {}
+	# Activity id -> its label as the land's data writes it.
+	var activity_ids := UI_LAND_LABELS.duplicate()
 	var sight_lines := {}
 	for place_variant in _arr(land.get("places", [])):
 		if typeof(place_variant) != TYPE_DICTIONARY:
@@ -521,13 +530,12 @@ static func ui_world_from(profile: Dictionary, land: Dictionary) -> Dictionary:
 		place_ids[_str(place.get("id", ""))] = true
 		for activity_variant in _arr(place.get("activities", [])):
 			if typeof(activity_variant) == TYPE_DICTIONARY:
-				activity_ids[_str((activity_variant as Dictionary).get("id", ""))] = true
+				activity_ids[_str((activity_variant as Dictionary).get("id", ""))] = _str((activity_variant as Dictionary).get("label", ""))
 		for sight_variant in _arr(place.get("sights", [])):
 			if typeof(sight_variant) == TYPE_DICTIONARY:
 				sight_lines[_str((sight_variant as Dictionary).get("id", ""))] = _str((sight_variant as Dictionary).get("line", ""))
-	for id in UI_LAND_ACTIVITIES:
-		activity_ids[id] = true
 	activity_ids.erase(UI_CONSOLE_ACTIVITY)
+	var authored := _ui_authored(land)
 	# Approved entries, newest first, whole (for the words below).
 	var approved: Array = []
 	var last_label := ""
@@ -537,11 +545,12 @@ static func ui_world_from(profile: Dictionary, land: Dictionary) -> Dictionary:
 		if typeof(rows[index]) != TYPE_DICTIONARY:
 			continue
 		var entry: Dictionary = rows[index]
-		var safe := _ui_entry_safe(entry, place_ids, activity_ids)
+		var safe := _ui_entry_safe(entry, place_ids, activity_ids) and _ui_authored_text(entry, authored)
 		if newest:
 			newest = false
+			# The land's own label for it, never the row's own copy.
 			if safe:
-				last_label = _str(entry.get("activity_label", ""))
+				last_label = str(activity_ids.get(_str(entry.get("activity_id", "")), ""))
 		if safe:
 			approved.append(entry)
 	var journal: Array = []
@@ -599,7 +608,12 @@ static func ui_world_from(profile: Dictionary, land: Dictionary) -> Dictionary:
 				var record: Dictionary = _dict(things.get(id, {}))
 				var first_sight := _str(thing.get("sight", ""))
 				row.observed = _to_int(record.get("met", 0)) > 0 or seen.has(first_sight)
-				row.title = _str(record.get("name", "")) if _str(record.get("name", "")) != "" else _str(thing.get("describe", ""))
+				# Only once it has met it: its own name, if the land's naming made it
+				# and it was given at a naming, else how it describes it.
+				if row.observed:
+					var own := _str(record.get("name", ""))
+					var named := own != "" and _to_int(record.get("named_t", 0)) > 0 and _ui_name_from_land(own, thing)
+					row.title = own if named else _str(thing.get("describe", ""))
 				for entry_variant in approved:
 					if _str((entry_variant as Dictionary).get("thing", "")) == id:
 						row.text = _str((entry_variant as Dictionary).get("text", "")).strip_edges()
@@ -610,6 +624,113 @@ static func ui_world_from(profile: Dictionary, land: Dictionary) -> Dictionary:
 					row.t = _to_int(seen[first_sight])
 		item_words["%s/%s" % [place_id, id]] = row
 	return {"journal": journal, "place_words": place_words, "item_words": item_words, "last_label": last_label}
+
+
+# Whether a creature's name is one the land's own naming gives ("the" and one
+# word from each of the thing's two lists of parts; see MindService
+# land_thing_name), so it cannot be a name from anywhere else.
+static func _ui_name_from_land(name: String, thing: Dictionary) -> bool:
+	var parts: Array = _arr(thing.get("parts", []))
+	if parts.size() < 2:
+		return false
+	for first in _arr(parts[0]):
+		for second in _arr(parts[1]):
+			if name == "the %s %s" % [str(first), str(second)]:
+				return true
+	return false
+
+
+# Every text of the land a journal line can be made of: {"heads":
+# {"<place>|<activity>": [line, ...], "*|edge", "*|arrive", "*|wake"}, "after":
+# {piece: true}}. A head is an activity's first, ordinary or bad line, an
+# edge's sign, found or blocked line (or MindService's own blocked line), or
+# the waking line. A piece after it is a tail, a wonder, a sight's line, or a
+# meeting line filled in as MindService fills it, with each name the land's
+# naming can give. Made once for each land (by what is in it), not for every
+# snapshot: making it takes a few milliseconds.
+static var _ui_authored_for := 0
+static var _ui_authored_last := {}
+
+
+static func _ui_authored(land: Dictionary) -> Dictionary:
+	var land_hash := hash(land)
+	if land_hash == _ui_authored_for and not _ui_authored_last.is_empty():
+		return _ui_authored_last
+	var heads := {}
+	var after := {}
+	var edge_lines: Array = [UI_BLOCKED_LINE]
+	for place_variant in _arr(land.get("places", [])):
+		if typeof(place_variant) != TYPE_DICTIONARY:
+			continue
+		var place: Dictionary = place_variant
+		var place_id := _str(place.get("id", ""))
+		for activity_variant in _arr(place.get("activities", [])):
+			if typeof(activity_variant) != TYPE_DICTIONARY:
+				continue
+			var activity: Dictionary = activity_variant
+			var lines: Array = [_str(activity.get("first", ""))]
+			for line in _arr(activity.get("lines", [])) + _arr(activity.get("bad", [])):
+				lines.append(_str(line))
+			heads["%s|%s" % [place_id, _str(activity.get("id", ""))]] = lines
+		var discover: Dictionary = _dict(place.get("discover", {}))
+		for key in ["sign", "found"]:
+			var value: Variant = discover.get(key, "")
+			for line in ((value as Dictionary).values() if typeof(value) == TYPE_DICTIONARY else [value]):
+				edge_lines.append(_str(line))
+		for line in _arr(discover.get("blocked", [])):
+			edge_lines.append(_str(line))
+		for line in _arr(discover.get("wonder", [])):
+			after[_str(line)] = true
+		for sight_variant in _arr(place.get("sights", [])):
+			after[_str(_dict(sight_variant).get("line", ""))] = true
+	heads["*|edge"] = edge_lines
+	heads["*|arrive"] = edge_lines
+	heads["*|wake"] = [_str(land.get("waking", ""))]
+	var tails: Dictionary = _dict(land.get("tails", {}))
+	for pool in ["good", "bad"]:
+		for line in _arr(tails.get(pool, [])):
+			after[_str(line)] = true
+	for thing_variant in _arr(land.get("things", [])):
+		var thing: Dictionary = _dict(thing_variant)
+		var describe := _str(thing.get("describe", ""))
+		var names: Array = []
+		var parts: Array = _arr(thing.get("parts", []))
+		if parts.size() >= 2:
+			for first in _arr(parts[0]):
+				for second in _arr(parts[1]):
+					names.append("the %s %s" % [str(first), str(second)])
+		for template in _arr(thing.get("again", [])):
+			after[_ui_fill_thing_line(_str(template), describe, "")] = true
+		for template in _arr(thing.get("naming", [])) + _arr(thing.get("named", [])):
+			for name in names:
+				after[_ui_fill_thing_line(_str(template), describe, str(name))] = true
+	after.erase("")
+	_ui_authored_for = land_hash
+	_ui_authored_last = {"heads": heads, "after": after}
+	return _ui_authored_last
+
+
+# As MindService's land_fill_thing_line.
+static func _ui_fill_thing_line(line: String, describe: String, name: String) -> String:
+	return line.replace("{Describe}", _ui_capital(describe)).replace("{describe}", describe) \
+		.replace("{Name}", _ui_capital(name)).replace("{name}", name)
+
+
+# Whether a journal line is made only of the land's own words: a head for its
+# place and activity, alone or with one piece after it (one space between, as
+# MindService joins them).
+static func _ui_authored_text(entry: Dictionary, authored: Dictionary) -> bool:
+	var text := _str(entry.get("text", "")).strip_edges()
+	var activity := _str(entry.get("activity_id", ""))
+	var key := "*|%s" % activity if UI_LAND_LABELS.has(activity) else "%s|%s" % [_str(entry.get("place_id", "")), activity]
+	var after: Dictionary = authored["after"]
+	for head_variant in _arr((authored["heads"] as Dictionary).get(key, [])):
+		var head := str(head_variant)
+		if head == "":
+			continue
+		if text == head or (text.begins_with(head + " ") and after.has(text.substr(head.length() + 1))):
+			return true
+	return false
 
 
 static func _ui_entry_safe(entry: Dictionary, place_ids: Dictionary, activity_ids: Dictionary) -> bool:
@@ -662,7 +783,8 @@ func _ready() -> void:
 	# Prototype: the view takes the keyboard (WASD, Q/E, C, P, Space) when it
 	# opens and whenever the mouse comes over it, so no click is needed first.
 	focus_mode = Control.FOCUS_CLICK
-	mouse_entered.connect(grab_focus)
+	mouse_entered.connect(_on_mouse_entered)
+	mouse_exited.connect(_ui_cancel_hover)
 	grab_focus.call_deferred()
 	_viewport = SubViewport.new()
 	_viewport.own_world_3d = true
@@ -1639,6 +1761,7 @@ func _item_ring_spot(item: Dictionary, index: int, place_at: Vector3) -> Vector3
 
 
 # Shown in their hours ([from, to), wrapping past midnight), hidden outside them.
+# Each change counts in _presence_rev, which the UI watches to read again.
 func _show_items_for(hour: int) -> void:
 	for entry in _item_nodes:
 		var hours: Array = entry["hours"]
@@ -1647,7 +1770,10 @@ func _show_items_for(hour: int) -> void:
 			var from_h := int(hours[0])
 			var to_h := int(hours[1])
 			shown = (hour >= from_h and hour < to_h) if from_h <= to_h else (hour >= from_h or hour < to_h)
-		(entry["node"] as Node3D).visible = shown
+		var node: Node3D = entry["node"]
+		if node.visible != shown:
+			node.visible = shown
+			_presence_rev += 1
 
 
 # Deterministic species cycles: always derive from the saved rest transform, never
@@ -3613,10 +3739,29 @@ func set_follow_side(degrees: float) -> void:
 
 # Entering first person from the orbit: stand a few metres from the buddy, on
 # the side the orbit camera was looking from, and look at it.
+# First person starts 5 m from the buddy on the camera's side, looking at it.
+# Prototype: with obstacles (free roaming or the items on), it takes the nearest
+# spot round that one which is clear of everything and has nothing between it
+# and the buddy, rather than standing in a tree or behind a rock.
 func _place_eye_by_card() -> void:
 	var at := _card_pos if _card.visible else _home_or_zero()
-	var from := Vector3(sin(_yaw), 0.0, cos(_yaw))
-	look_from(at + from * 5.0, at + Vector3(0.0, ground_height(_points, at) + 1.0, 0.0))
+	var target := at + Vector3(0.0, ground_height(_points, at) + 1.0, 0.0)
+	var eye := at + Vector3(sin(_yaw), 0.0, cos(_yaw)) * 5.0
+	if not _obstacles.is_empty():
+		var found := false
+		for step in range(25):
+			# 0, +15°, -15°, +30°, -30° ... all the way round; nearer, then further.
+			var turn := _yaw + deg_to_rad(15.0) * ceilf(step / 2.0) * (1.0 if step % 2 == 1 else -1.0)
+			for reach in [5.0, 4.0, 6.5]:
+				var spot := at + Vector3(sin(turn), 0.0, cos(turn)) * float(reach)
+				var eye_at := Vector3(spot.x, ground_height(_points, spot) + EYE_HEIGHT, spot.z)
+				if not _eye_blocked(spot) and not _ui_hidden_behind(eye_at, target):
+					eye = spot
+					found = true
+					break
+			if found:
+				break
+	look_from(eye, target)
 
 
 func _apply_card_frames() -> void:
@@ -3923,9 +4068,11 @@ func _update_sprite() -> void:
 
 
 func _update_camera(delta: float) -> void:
-	# While the UI's drawer is open the keys read it, not move the camera.
-	if has_focus() and _ui_page == "":
-		_keys_move_camera(delta)
+	# While the UI's drawer is open the keys read it, not move the camera; the
+	# first-person buttons in its Help still walk.
+	var keys_on := has_focus() and _ui_page == ""
+	if keys_on or not _ui_hold.is_empty():
+		_keys_move_camera(delta, keys_on)
 	if not _free_look:
 		_target = _target.lerp(_orbit_goal(), 1.0 - exp(-ORBIT_FOLLOW_RATE * delta))
 	if _camera_mode == "follow":
@@ -3963,21 +4110,25 @@ func _apply_camera() -> void:
 # Prototype: WASD (or the arrows) move whichever camera is in use and Q/E turn
 # it: the orbit slides over the land (Space comes back to the buddy), first
 # person walks, and the follow camera swings round the buddy and in or out.
-func _keys_move_camera(delta: float) -> void:
+# The UI's first-person buttons, held, walk and turn as W, S, Q and E do.
+func _keys_move_camera(delta: float, keys := true) -> void:
 	var move := Vector2.ZERO
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
-		move.y += 1.0
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
-		move.y -= 1.0
-	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
-		move.x += 1.0
-	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
-		move.x -= 1.0
 	var turn := 0.0
-	if Input.is_physical_key_pressed(KEY_E):
-		turn += 1.0
-	if Input.is_physical_key_pressed(KEY_Q):
-		turn -= 1.0
+	if keys:
+		if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+			move.y += 1.0
+		if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+			move.y -= 1.0
+		if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+			move.x += 1.0
+		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+			move.x -= 1.0
+		if Input.is_physical_key_pressed(KEY_E):
+			turn += 1.0
+		if Input.is_physical_key_pressed(KEY_Q):
+			turn -= 1.0
+	move.y += (1.0 if _ui_hold.has("forward") else 0.0) - (1.0 if _ui_hold.has("back") else 0.0)
+	turn += (1.0 if _ui_hold.has("right") else 0.0) - (1.0 if _ui_hold.has("left") else 0.0)
 	if move.length() > 1.0:
 		move = move.normalized()
 	if move == Vector2.ZERO and turn == 0.0:
@@ -4068,6 +4219,10 @@ func _set_mouse_look(on: bool) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_FOCUS_EXIT or what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_set_mouse_look(false)
+		_ui_cancel_hover()
+	if what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		# A held first-person button lets go when the window does.
+		_ui_hold.clear()
 
 
 func _update_sky() -> void:
@@ -4140,6 +4295,9 @@ func _update_clouds(delta: float) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
+		if button.pressed:
+			# Prototype UI: a press, a wheel or a drag ends what a caption named.
+			_ui_cancel_hover()
 		if button.button_index == MOUSE_BUTTON_LEFT:
 			if button.pressed:
 				_pressing = true
@@ -4147,7 +4305,8 @@ func _gui_input(event: InputEvent) -> void:
 			else:
 				if _pressing and _drag_travel < 5.0:
 					if _ui != null:
-						_ui_click(button.position)
+						# A tap from a touch screen comes as the mouse, from no device.
+						_ui_click(button.position, button.device == -1)
 					else:
 						_pick(button.position)
 				_pressing = false
@@ -4181,7 +4340,21 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
 		# Prototype keys: C cycles the camera, P swaps code shapes for the pack.
+		# Esc lets go of the mouse first, then closes the UI's drawer. While the
+		# drawer is open the other keys are for reading it, so they do nothing
+		# here. (Keys go only to the control with the keyboard: a row of the
+		# drawer keeps its own, and its Esc comes to _unhandled_key_input.)
 		var key := event as InputEventKey
+		if key.physical_keycode == KEY_ESCAPE:
+			if _mouse_look:
+				_set_mouse_look(false)
+				accept_event()
+			elif _ui_page != "":
+				_ui_close()
+				accept_event()
+			return
+		if _ui != null and _ui_page != "":
+			return
 		if key.physical_keycode == KEY_C:
 			set_camera_mode(str(CAMERA_MODES[(CAMERA_MODES.find(_camera_mode) + 1) % CAMERA_MODES.size()]))
 			accept_event()
@@ -4201,12 +4374,28 @@ func _gui_input(event: InputEvent) -> void:
 				_free_look = false
 				_follow_back = FOLLOW_BACK
 			accept_event()
-		elif key.physical_keycode == KEY_ESCAPE and _mouse_look:
-			_set_mouse_look(false)
-			accept_event()
-		elif key.physical_keycode == KEY_ESCAPE and _ui_page != "":
-			_ui_close()
-			accept_event()
+
+
+# Prototype: the pointer coming over the view gives it the keyboard, except
+# while the UI's drawer is open with the keyboard on one of the UI's own
+# controls (a row being read), which keeps it.
+func _on_mouse_entered() -> void:
+	if _ui != null and _ui_page != "" and _ui_has_focus():
+		return
+	grab_focus()
+
+
+# Prototype UI: Esc that no control took, with the keyboard on one of the UI's
+# own controls (a row of the drawer, a bar button) or on nothing at all, still
+# closes the drawer.
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if _ui == null or _ui_page == "" or key == null or not key.pressed or key.echo or key.physical_keycode != KEY_ESCAPE:
+		return
+	var owner := get_viewport().gui_get_focus_owner()
+	if (owner == null and is_visible_in_tree()) or (owner != null and _ui.is_ancestor_of(owner)):
+		_ui_close()
+		get_viewport().set_input_as_handled()
 
 
 # The found place whose point projects nearest the click, within 48 pixels.
@@ -4251,19 +4440,41 @@ const UI_PANEL_ALPHA := 0.95
 const UI_CAMERAS := ["orbit", "first_person", "follow"]
 const UI_CAMERA_NAMES := ["Orbit", "First person", "Follow"]
 
+const UI_TOUCH_PICK_PIXELS := 22.0
+const UI_PLACE_PICK_PIXELS := 48.0
+const UI_HOVER_RECHECK_SECONDS := 0.25
+
 var _ui: Control = null
 var _ui_parts := {}
 var _ui_mode := ""
 # The drawer's page: "" (closed), "index", "journal", "help", "place:<id>" or
-# "item:<place>/<id>"; and what it showed, so a refresh keeps its scroll.
+# "item:<place>/<id>"; what it showed (its shape, so a refresh that changes
+# only its live lines keeps its rows and scroll), the width its words were set
+# to, its live lines, and the control the keyboard was on when it opened.
 var _ui_page := ""
 var _ui_page_key := ""
+var _ui_page_width := 0.0
+var _ui_live: Array = []
+var _ui_return_focus: Control = null
 var _ui_status_key := ""
 var _ui_minute := -1
+var _ui_day := 0
 var _ui_preview_key := ""
+var _ui_back_full := ""
 var _ui_hover_at := Vector2(-1.0, -1.0)
 var _ui_hover_still := 0.0
 var _ui_hover_done := true
+# What the shown caption names, the camera it was named from, and when to
+# look again while the camera moves.
+var _ui_hover_key := ""
+var _ui_hover_camera := Transform3D()
+var _ui_hover_recheck := 0.0
+# First-person buttons held in Help: "forward", "back", "left", "right".
+var _ui_hold := {}
+# Counts each thing shown or hidden by its hours (_show_items_for); the UI
+# reads its open page again when it changes.
+var _presence_rev := 0
+var _ui_presence_seen := 0
 
 
 func _ui_on() -> bool:
@@ -4280,9 +4491,11 @@ func _sync_ui() -> void:
 		_build_ui()
 	elif not _ui_on() and _ui != null:
 		_ui_close()
+		_ui_cancel_hover()
 		_ui.queue_free()
 		_ui = null
 		_ui_parts.clear()
+		_ui_live.clear()
 		_ui_mode = ""
 		return
 	if _ui != null:
@@ -4311,17 +4524,22 @@ func _build_ui() -> void:
 	_ui_parts.sky = sky
 	_ui_parts.sky_time = _ui_label(sky_lines, "", true, false, 1)
 	_ui_parts.sky_words = _ui_label(sky_lines, "", false, false, 1)
-	var preview := _ui_panel("JournalPreview", MapleTheme.BODY, UI_PANEL_ALPHA)
+	# The journal's newest lines, one line each, under a heading row with its
+	# button: kept small (about 88 px standard, 112 px wide) and opaque, as the
+	# land behind is what it is for.
+	var preview := _ui_panel("JournalPreview", MapleTheme.BODY, 1.0)
 	var preview_lines := VBoxContainer.new()
-	preview_lines.add_theme_constant_override("separation", 4)
+	preview_lines.add_theme_constant_override("separation", 2)
 	preview.add_child(preview_lines)
 	_ui_parts.preview = preview
-	_ui_parts.preview_title = _ui_label(preview_lines, "", true, false, 1)
+	var preview_top := HBoxContainer.new()
+	preview_lines.add_child(preview_top)
+	_ui_parts.preview_title = _ui_label(preview_top, "", true, false, 1)
+	_ui_parts.preview_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ui_button(preview_top, "Read journal", _ui_open.bind("journal"))
 	_ui_parts.preview_box = VBoxContainer.new()
-	_ui_parts.preview_box.add_theme_constant_override("separation", 4)
+	_ui_parts.preview_box.add_theme_constant_override("separation", 2)
 	preview_lines.add_child(_ui_parts.preview_box)
-	var read_journal := _ui_button(preview_lines, "Read journal", _ui_open.bind("journal"))
-	read_journal.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var bar := HBoxContainer.new()
 	bar.name = "CameraBar"
 	bar.add_theme_constant_override("separation", 4)
@@ -4351,10 +4569,14 @@ func _build_ui() -> void:
 	column.add_child(header)
 	_ui_parts.drawer_title = _ui_label(header, "", true, false, 1)
 	_ui_parts.drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ui_button(header, "Close", _ui_close)
+	# Shown when journal lines come in above where the reader is.
+	_ui_parts.new_lines = _ui_button(header, "New lines", _ui_to_newest)
+	_ui_parts.new_lines.visible = false
+	_ui_parts.close = _ui_button(header, "Close", _ui_close)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.get_v_scroll_bar().value_changed.connect(_ui_on_scrolled)
 	column.add_child(scroll)
 	var body := VBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4376,6 +4598,8 @@ func _build_ui() -> void:
 	_ui_status_key = ""
 	_ui_minute = -1
 	_ui_preview_key = ""
+	_ui_page_width = 0.0
+	_ui_presence_seen = _presence_rev
 	_ui_sync_camera()
 
 
@@ -4466,9 +4690,10 @@ func _layout_ui() -> void:
 	var bar: HBoxContainer = _ui_parts.bar
 	var compact := mode == "compact"
 	(_ui_parts.mode as Control).custom_minimum_size = Vector2(88.0 if compact else 120.0, UI_BUTTON_HEIGHT)
-	(_ui_parts.back as Control).custom_minimum_size = Vector2(120.0, UI_BUTTON_HEIGHT)
+	(_ui_parts.back as Control).custom_minimum_size = Vector2(44.0 if compact else 120.0, UI_BUTTON_HEIGHT)
 	(_ui_parts.read as Control).custom_minimum_size = Vector2(64.0, UI_BUTTON_HEIGHT)
 	(_ui_parts.help as Control).custom_minimum_size = Vector2(56.0, UI_BUTTON_HEIGHT)
+	_ui_fit_bar(w - inset * 2.0)
 	bar.reset_size()
 	bar.position = Vector2(inset, h - inset - bar.size.y)
 	var bar_top := bar.position.y
@@ -4497,13 +4722,13 @@ func _layout_ui() -> void:
 	top = maxf(top, status.position.y + status.size.y + gap)
 	if sky.visible:
 		top = maxf(top, sky.position.y + sky.size.y + gap)
-	if compact:
-		drawer.position = Vector2(inset, top)
-		drawer.size = Vector2(w - inset * 2.0, maxf(120.0, bar_top - gap - top))
-	else:
-		var drawer_w := 340.0 if mode == "wide" else 300.0
-		drawer.position = Vector2(w - inset - drawer_w, top)
-		drawer.size = Vector2(drawer_w, maxf(120.0, bar_top - gap - top))
+	if _ui_page != "" and absf(_ui_drawer_text_width() - _ui_page_width) > 0.5:
+		# Resized within the same layout: the page's words again, to its width.
+		_ui_page_key = ""
+		_ui_render_page(false)
+	var drawer_w := _ui_drawer_width()
+	drawer.position = Vector2(inset if compact else w - inset - drawer_w, top)
+	drawer.size = Vector2(drawer_w, maxf(120.0, bar_top - gap - top))
 	var preview: PanelContainer = _ui_parts.preview
 	# Folded into Read when there is no room, or the drawer is open beside it.
 	preview.visible = not compact and not (mode == "standard" and _ui_page != "") and _camera_mode == "orbit"
@@ -4520,15 +4745,51 @@ func _place_panel(panel: PanelContainer, at: Vector2, width: float) -> void:
 	panel.position = at
 
 
+# The camera bar within `room`: the back button names the buddy while there
+# is room, then says "Back to buddy" and then "Back" (its tooltip says it in
+# full), and last the camera menu shows only the start of its choice.
+func _ui_fit_bar(room: float) -> void:
+	var bar: HBoxContainer = _ui_parts.bar
+	var back: Button = _ui_parts.back
+	var camera_menu: OptionButton = _ui_parts.mode
+	camera_menu.fit_to_longest_item = true
+	camera_menu.clip_text = false
+	back.text = _ui_back_full
+	back.tooltip_text = ""
+	var shorter: Array = ["Home"] if str(_snapshot.get("where", "")) == "visiting" else ["Back to buddy", "Back"]
+	for words in shorter:
+		if bar.get_combined_minimum_size().x <= room:
+			return
+		back.text = str(words)
+		back.tooltip_text = _ui_back_full
+	if bar.get_combined_minimum_size().x > room:
+		camera_menu.fit_to_longest_item = false
+		camera_menu.clip_text = true
+		camera_menu.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+
+func _ui_drawer_width() -> float:
+	match _ui_mode:
+		"wide":
+			return 340.0
+		"standard":
+			return 300.0
+	return maxf(120.0, size.x - 16.0)
+
+
+# The drawer's width less its padding and room for the scroll bar: the width
+# its words are set to.
+func _ui_drawer_text_width() -> float:
+	return _ui_drawer_width() - (16.0 if _ui_mode == "compact" else 24.0) - 14.0
+
+
 # Everything the UI shows, from the snapshot and the view's state now.
 func _refresh_ui() -> void:
 	if _ui == null:
 		return
 	var name_words := _ui_name()
-	_ui_parts.back.text = ("View home" if str(_snapshot.get("where", "")) == "visiting" else "Back to %s" % name_words)
-	if _ui_mode == "compact" and _ui_parts.back.text.length() > 12:
-		_ui_parts.back.tooltip_text = _ui_parts.back.text
-		_ui_parts.back.text = "Back to buddy"
+	# Its full words; the layout shortens them when the bar has no room.
+	_ui_back_full = "View home" if str(_snapshot.get("where", "")) == "visiting" else "Back to %s" % name_words
 	_ui_parts.preview_title.text = "%s's journal" % name_words
 	_ui_refresh_status()
 	_ui_refresh_sky()
@@ -4547,22 +4808,30 @@ func _ui_refresh_status() -> void:
 	_ui_parts.status_2.visible = lines[1] != ""
 
 
-func _ui_refresh_sky() -> void:
+# The time and weather words; true when the words (not just the minute)
+# changed, so their panel may want another width.
+func _ui_refresh_sky() -> bool:
 	var sky := _ui_sky_words()
+	var changed: bool = str(_ui_parts.sky_words.text) != str(sky[1])
 	_ui_parts.sky_time.text = sky[0]
 	_ui_parts.sky_words.text = sky[1]
 	_ui_parts.status_sky.text = "%s  %s" % [sky[0], sky[1]]
 	_ui_parts.sky.tooltip_text = "Time on %s's land." % _ui_name()
 	_ui_minute = _ui_world_minute()
+	_ui_day = _ui_world_day()
+	return changed
 
 
+# The newest journal lines, one line each: when (just the time today), then
+# the start of the line. Its key holds the land's day and time zone too, so
+# "14:20" becomes "Yesterday" at midnight with no new lines.
 func _ui_refresh_preview() -> void:
 	var journal: Array = _arr(_ui_world().get("journal", []))
 	var count := 2 if _ui_mode == "wide" else 1
 	var keys: Array = []
 	for index in range(mini(count, journal.size())):
 		keys.append(str(_dict(journal[index]).get("key", "")))
-	var key := "%s|%s" % [_ui_mode, ",".join(keys)]
+	var key := "%s|%d|%d|%s" % [_ui_mode, _ui_day, _tz_bias, ",".join(keys)]
 	if key == _ui_preview_key:
 		return
 	_ui_preview_key = key
@@ -4570,16 +4839,20 @@ func _ui_refresh_preview() -> void:
 	for child in box.get_children():
 		box.remove_child(child)
 		child.queue_free()
-	var width := (420.0 if _ui_mode == "wide" else 320.0) - 24.0
 	if journal.is_empty():
-		_ui_label(box, "%s has no journal lines to show yet." % _ui_name(), false, true, 0, width)
+		_ui_label(box, "%s has no journal lines to show yet." % _ui_name(), false, true, 1)
 		return
-	# About two lines' worth at 14 px.
-	var chars := int(width / 7.4) * 2
 	for index in range(mini(count, journal.size())):
 		var entry: Dictionary = _dict(journal[index])
-		_ui_label(box, _ui_when(_to_int(entry.get("t", 0))), false, true, 1)
-		_ui_label(box, _ui_clip(str(entry.get("text", "")), chars), false, false, 2, width)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		box.add_child(row)
+		var when := _ui_label(row, _ui_when_short(_to_int(entry.get("t", 0))), false, true, 1)
+		# As wide as its words (a clipped label has none of its own).
+		when.clip_text = false
+		when.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		var words := _ui_label(row, str(entry.get("text", "")), false, false, 1)
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 # The two status lines (the second may be empty), in order of what matters.
@@ -4595,8 +4868,10 @@ func _ui_status_lines() -> Array:
 	var edge := str(last.get("edge", ""))
 	var on_route := not _walk_points.is_empty() and _clock >= _walk_start and _clock < _walk_end
 	if on_route and (edge == "sign" or edge == "blocked"):
-		# Towards something only seen as a sign: never name what it is.
-		return ["%s is exploring near %s." % [name_words, _ui_place_words(where)], "%s has noticed something beyond here." % name_words]
+		# Towards something only seen as a sign: never name what it is. A sign
+		# just seen is something noticed; a try that turns back is not.
+		var noticed := "%s has noticed something beyond here." % name_words if edge == "sign" else ""
+		return ["%s is exploring near %s." % [name_words, _ui_place_words(where)], noticed]
 	if on_route:
 		var first := "%s is walking home." % name_words if where == home else "%s is walking to %s." % [name_words, _ui_place_words(where)]
 		var came_from := str(_snapshot.get("came_from", ""))
@@ -4643,6 +4918,18 @@ func _ui_world_minute() -> int:
 	return int(fposmod(_clock + float(_tz_bias) * 60.0, 86400.0) / 60.0)
 
 
+func _ui_world_day() -> int:
+	return floori((_clock + float(_tz_bias) * 60.0) / 86400.0)
+
+
+# The preview's short "when": the time today, else "Yesterday" or the date.
+func _ui_when_short(t: int) -> String:
+	var when := _ui_when(t)
+	if when.begins_with("Today, "):
+		return when.trim_prefix("Today, ")
+	return when.get_slice(",", 0)
+
+
 # "Today, 14:20", "Yesterday, 18:05" or "20 Nov, 09:10", on the land's clock.
 func _ui_when(t: int) -> String:
 	var bias := float(_tz_bias) * 60.0
@@ -4675,6 +4962,16 @@ func _ui_place_words(id: String) -> String:
 	return "somewhere"
 
 
+# A place as a row or a title: "Home", "The big tree", or for a place it has
+# only a sign of, "Something beyond the yard" (where it saw the sign) or "A
+# sign in the mist", never its name.
+func _ui_place_title(id: String) -> String:
+	if str(_known.get(id, "")) == "found":
+		return "Home" if id == str(_snapshot.get("home", "home")) else _ui_capital(_ui_place_words(id))
+	var origin := str(_dict(_dict(_ui_world().get("place_words", {})).get(id, {})).get("origin_id", ""))
+	return "Something beyond %s" % _ui_place_words(origin) if origin != "" else "A sign in the mist"
+
+
 static func _ui_capital(text: String) -> String:
 	return text.substr(0, 1).to_upper() + text.substr(1) if text != "" else text
 
@@ -4697,12 +4994,28 @@ func _tick_ui(delta: float) -> void:
 			_ui_render_page(false)
 		_layout_ui()
 	if _ui_world_minute() != _ui_minute:
-		_ui_refresh_sky()
+		var day_was := _ui_day
+		if _ui_refresh_sky():
+			_layout_ui()
+		if _ui_day != day_was:
+			# Past midnight on its land: "Today" is "Yesterday" now.
+			_ui_refresh_preview()
+			if _ui_page != "":
+				_ui_render_page(false)
+			_layout_ui()
+	if _presence_rev != _ui_presence_seen:
+		# Something came out or went in for its hours: the open page again.
+		_ui_presence_seen = _presence_rev
+		if _ui_page.begins_with("place:") or _ui_page.begins_with("item:"):
+			_ui_render_page(false)
+		_ui_cancel_hover()
 	if not _ui_hover_done:
 		_ui_hover_still += delta
 		if _ui_hover_still >= UI_HOVER_SECONDS:
 			_ui_hover_done = true
 			_ui_show_hover()
+	elif (_ui_parts.caption as Control).visible:
+		_ui_check_hover(delta)
 
 
 func _ui_track_hover(at: Vector2) -> void:
@@ -4714,15 +5027,51 @@ func _ui_track_hover(at: Vector2) -> void:
 	(_ui_parts.caption as Control).visible = false
 
 
+# The caption and its pending wait, both gone: after a press, a wheel or a
+# drag, the pointer leaving or going onto a panel, the keyboard going, the UI
+# going, or what it named changing. A fresh rest of the pointer names again.
+func _ui_cancel_hover() -> void:
+	_ui_hover_done = true
+	_ui_hover_still = 0.0
+	_ui_hover_key = ""
+	if _ui != null:
+		(_ui_parts.caption as Control).visible = false
+
+
+# A caption stays only while it is true: the pointer where it was, over the
+# land and not a panel, and, if the camera has moved (the orbit following the
+# buddy, or keys), the same thing still under it, looked at again a few times
+# a second rather than every frame.
+func _ui_check_hover(delta: float) -> void:
+	var at := get_local_mouse_position()
+	if at.distance_to(_ui_hover_at) > 4.0 or not Rect2(Vector2.ZERO, size).has_point(at) or _ui_over_panel(at):
+		_ui_cancel_hover()
+		return
+	if _camera.global_transform.is_equal_approx(_ui_hover_camera):
+		return
+	_ui_hover_recheck += delta
+	if _ui_hover_recheck < UI_HOVER_RECHECK_SECONDS:
+		return
+	_ui_hover_recheck = 0.0
+	_ui_hover_camera = _camera.global_transform
+	var picked := _ui_pick(_ui_hover_at)
+	if picked.is_empty() or str(picked.key) != _ui_hover_key:
+		_ui_cancel_hover()
+
+
+func _ui_over_panel(at: Vector2) -> bool:
+	for part in ["status", "sky", "preview", "drawer", "bar"]:
+		var control: Control = _ui_parts[part]
+		if control.visible and control.get_rect().has_point(at):
+			return true
+	return false
+
+
 func _ui_show_hover() -> void:
 	var caption: PanelContainer = _ui_parts.caption
 	caption.visible = false
-	if _pressing or _mouse_look or _camera_mode == "first_person" and _mouse_look:
+	if _pressing or _mouse_look or _ui_over_panel(_ui_hover_at):
 		return
-	for part in ["status", "sky", "preview", "drawer", "bar"]:
-		var control: Control = _ui_parts[part]
-		if control.visible and control.get_rect().has_point(_ui_hover_at):
-			return
 	var picked := _ui_pick(_ui_hover_at)
 	if picked.is_empty():
 		return
@@ -4733,24 +5082,34 @@ func _ui_show_hover() -> void:
 	caption.custom_minimum_size = Vector2(minf(need, size.x - 8.0), 0.0)
 	caption.reset_size()
 	var at := _ui_hover_at + Vector2(16.0, 16.0)
-	at.x = minf(at.x, size.x - caption.size.x - 4.0)
-	at.y = minf(at.y, size.y - caption.size.y - 4.0)
+	# Wholly in the view, and wholly clear of an open drawer.
+	var right := size.x
+	var drawer: Control = _ui_parts.drawer
+	if drawer.visible and at.y < drawer.position.y + drawer.size.y and at.y + caption.size.y > drawer.position.y:
+		right = minf(right, drawer.position.x)
+	at.x = maxf(4.0, minf(at.x, right - caption.size.x - 4.0))
+	at.y = maxf(4.0, minf(at.y, size.y - caption.size.y - 4.0))
 	caption.position = at
 	caption.visible = true
+	_ui_hover_key = str(picked.key)
+	_ui_hover_camera = _camera.global_transform
+	_ui_hover_recheck = 0.0
 
 
 # What is under the pointer: the nearest thing the ray from the camera meets
 # (not behind a wall, a roof or a trunk), else a small thing whose middle is
-# within a few pixels, else a found place near its point. {} for nothing.
-# {"kind": "item"|"place", "key": "<place>/<id>" or place id, "title"}.
-func _ui_pick(at: Vector2) -> Dictionary:
+# within a few pixels (more for a finger), else a place near its point that
+# nothing hides: a found place, or one it has a sign of, in its thin mist. {}
+# for nothing. {"kind": "item"|"place", "key": "<place>/<id>" or place id,
+# "title"}.
+func _ui_pick(at: Vector2, touch := false) -> Dictionary:
 	var origin := _camera.project_ray_origin(at)
 	var direction := _camera.project_ray_normal(at)
 	var words: Dictionary = _dict(_ui_world().get("item_words", {}))
 	var best := {}
 	var best_d := INF
 	var near := {}
-	var near_px := UI_PICK_PIXELS
+	var near_px := UI_TOUCH_PICK_PIXELS if touch else UI_PICK_PIXELS
 	for entry in _item_nodes:
 		var node: Node3D = entry.node
 		var place_id := str(entry.place)
@@ -4772,19 +5131,25 @@ func _ui_pick(at: Vector2) -> Dictionary:
 	var picked := best if not best.is_empty() else near
 	if picked.is_empty():
 		var best_place := ""
-		var best_place_px := 48.0
-		for id in _points.keys():
-			var point: Vector3 = (_points[id] as Vector3) + Vector3(0.0, 1.0, 0.0)
+		var best_place_px := UI_PLACE_PICK_PIXELS
+		var ids: Array = _all_points.keys()
+		ids.sort()
+		for id_variant in ids:
+			var id := str(id_variant)
+			var stage := str(_known.get(id, ""))
+			if stage != "found" and stage != "sign":
+				continue
+			var point: Vector3 = (_all_points[id] as Vector3) + Vector3(0.0, 1.0, 0.0)
 			if _camera.is_position_behind(point):
 				continue
 			var px := _camera.unproject_position(point).distance_to(at)
-			if px < best_place_px:
+			if px < best_place_px and not _ui_hidden_behind(origin, point):
 				best_place_px = px
-				best_place = str(id)
+				best_place = id
 		if best_place == "":
 			return {}
 		picked = {"kind": "place", "key": best_place}
-	picked.title = _ui_item_name(str(picked.key)) if picked.kind == "item" else _ui_capital(_ui_place_words(str(picked.key)))
+	picked.title = _ui_item_name(str(picked.key)) if picked.kind == "item" else _ui_place_title(str(picked.key))
 	return picked
 
 
@@ -4806,8 +5171,8 @@ func _ui_hidden_behind(origin: Vector3, point: Vector3) -> bool:
 	return false
 
 
-func _ui_click(at: Vector2) -> void:
-	var picked := _ui_pick(at)
+func _ui_click(at: Vector2, touch := false) -> void:
+	var picked := _ui_pick(at, touch)
 	if picked.is_empty():
 		return
 	if picked.kind == "item":
@@ -4815,7 +5180,8 @@ func _ui_click(at: Vector2) -> void:
 		emit_signal("item_clicked", parts[1], parts[0])
 		_ui_open("item:%s" % picked.key)
 	else:
-		emit_signal("place_clicked", str(picked.key))
+		if str(_known.get(str(picked.key), "")) == "found":
+			emit_signal("place_clicked", str(picked.key))
 		_ui_open("place:%s" % picked.key)
 
 
@@ -4849,57 +5215,113 @@ func _ui_toggle(page: String) -> void:
 		_ui_open(page)
 
 
+# Opens a page. From the keyboard or a button (the keyboard on one of the UI's
+# own controls), the keyboard goes into the drawer, and the control it came
+# from is remembered for when the drawer closes; from a click on the land it
+# stays on the land.
 func _ui_open(page: String) -> void:
 	if _ui == null:
 		return
+	var from_ui := _ui_has_focus()
+	if _ui_page == "":
+		_ui_return_focus = get_viewport().gui_get_focus_owner() if from_ui else null
 	_ui_page = page
 	_ui_page_key = ""
+	_ui_hold.clear()
+	(_ui_parts.new_lines as Control).visible = false
 	(_ui_parts.drawer as Control).visible = true
-	(_ui_parts.caption as Control).visible = false
+	_ui_cancel_hover()
 	_ui_render_page(true)
 	_layout_ui()
+	if from_ui and not _ui_drawer_has_focus():
+		(_ui_parts.close as Control).grab_focus()
 
 
+# Closes the drawer, and the keyboard goes back where it was when it opened,
+# else to the land.
 func _ui_close() -> void:
 	_ui_page = ""
 	_ui_page_key = ""
+	_ui_hold.clear()
+	var back := _ui_return_focus
+	_ui_return_focus = null
 	if _ui == null:
 		return
 	(_ui_parts.drawer as Control).visible = false
+	(_ui_parts.new_lines as Control).visible = false
 	_layout_ui()
-	grab_focus()
+	if back != null and is_instance_valid(back) and back.is_visible_in_tree():
+		back.grab_focus()
+	elif is_visible_in_tree():
+		grab_focus()
 
 
-# Fills the drawer for its page. A refresh that would show the same keeps the
-# reader's place; `top` starts a page at its top.
+func _ui_has_focus() -> bool:
+	var viewport := get_viewport()
+	var owner: Control = viewport.gui_get_focus_owner() if viewport != null else null
+	return owner != null and _ui != null and _ui.is_ancestor_of(owner)
+
+
+func _ui_drawer_has_focus() -> bool:
+	var viewport := get_viewport()
+	var owner: Control = viewport.gui_get_focus_owner() if viewport != null else null
+	return owner != null and _ui != null and (_ui_parts.drawer as Control).is_ancestor_of(owner)
+
+
+func _ui_hold_set(direction: String, on: bool) -> void:
+	if on:
+		_ui_hold[direction] = true
+	else:
+		_ui_hold.erase(direction)
+
+
+# "New lines": to the newest line, at the top.
+func _ui_to_newest() -> void:
+	(_ui_parts.new_lines as Control).visible = false
+	(_ui_parts.scroll as ScrollContainer).scroll_vertical = 0
+
+
+func _ui_on_scrolled(value: float) -> void:
+	if value <= 0.5 and _ui != null:
+		(_ui_parts.new_lines as Control).visible = false
+
+
+# Fills the drawer for its page. Lines are [kind, text, extra]: "h" heading,
+# "t" text, "d" dim, "b" a button to the page in extra, "s" a live line (dim
+# when extra is "dim"; hidden when empty), "j" a journal entry's "when" (extra
+# is its key), "m" the first-person buttons. A refresh of the same shape only
+# sets the live lines, so a status change keeps the rows, the keyboard and the
+# scroll; a new shape is built again, keeping the reader's row and, in the
+# journal, the entry they were reading where it was (with "New lines" to the
+# newest when lines came in above it). `top` starts a page at its top.
 func _ui_render_page(top: bool) -> void:
-	var lines: Array = []   # [kind, text, extra]: "h" heading, "t" text, "d" dim, "b" button, "e" empty
+	var lines: Array = []
 	var title := ""
 	var page := _ui_page
 	var name_words := _ui_name()
 	var world := _ui_world()
+	var home := str(_snapshot.get("home", "home"))
+	if (page.begins_with("place:") or page.begins_with("item:")) and str(_known.get(page.get_slice(":", 1).get_slice("/", 0), "")) == "":
+		# Its place is no longer known: the details close, back to the places.
+		_ui_page = "index"
+		page = "index"
+		top = true
 	if page == "index":
 		title = "%s's land" % name_words
 		var status := _ui_status_lines()
-		lines.append(["t", status[0], ""])
-		if status[1] != "":
-			lines.append(["t", status[1], ""])
-		if str(world.get("last_label", "")) != "":
-			lines.append(["d", "%s last %s." % [name_words, str(world.last_label).trim_suffix(".")], ""])
+		lines.append(["s", status[0], ""])
+		lines.append(["s", status[1], ""])
+		var last_label := str(world.get("last_label", ""))
+		lines.append(["s", "%s last %s." % [name_words, last_label.trim_suffix(".")] if last_label != "" else "", "dim"])
 		lines.append(["b", "Journal", "journal"])
 		lines.append(["h", "Places", ""])
 		var found := 0
-		for place_variant in _arr(_snapshot.get("places", [])):
-			var id := str(_dict(place_variant).get("id", ""))
-			if str(_known.get(id, "")) == "found":
-				found += 1
-				lines.append(["b", _ui_capital(_ui_place_words(id)) if id != str(_snapshot.get("home", "home")) else "Home", "place:%s" % id])
-		for place_variant in _arr(_snapshot.get("places", [])):
-			var id := str(_dict(place_variant).get("id", ""))
-			if str(_known.get(id, "")) == "sign":
-				var origin := str(_dict(_dict(world.get("place_words", {})).get(id, {})).get("origin_id", ""))
-				var row_words := "Something beyond %s" % _ui_place_words(origin) if origin != "" else "A sign in the mist"
-				lines.append(["b", row_words, "place:%s" % id])
+		for stage in ["found", "sign"]:
+			for place_variant in _arr(_snapshot.get("places", [])):
+				var id := str(_dict(place_variant).get("id", ""))
+				if str(_known.get(id, "")) == stage:
+					found += (1 if stage == "found" else 0)
+					lines.append(["b", _ui_place_title(id), "place:%s" % id])
 		if found <= 1:
 			lines.append(["d", "%s knows the house. The rest is still in the mist." % name_words, ""])
 	elif page == "journal":
@@ -4910,7 +5332,7 @@ func _ui_render_page(top: bool) -> void:
 		for entry_variant in journal:
 			var entry: Dictionary = _dict(entry_variant)
 			var where := str(entry.get("place_id", ""))
-			lines.append(["d", "%s, at %s" % [_ui_when(_to_int(entry.get("t", 0))), _ui_place_words(where)], ""])
+			lines.append(["j", "%s, at %s" % [_ui_when(_to_int(entry.get("t", 0))), _ui_place_words(where)], str(entry.get("key", ""))])
 			lines.append(["t", str(entry.get("text", "")), ""])
 	elif page == "help":
 		title = "Help"
@@ -4918,6 +5340,8 @@ func _ui_render_page(top: bool) -> void:
 		match _camera_mode:
 			"first_person":
 				lines.append(["t", "First person: W, A, S and D walk, drag to look, Q and E turn. You are moving the camera; %s chooses where to go." % name_words, ""])
+				lines.append(["d", "Or hold these:", ""])
+				lines.append(["m", "", ""])
 			"follow":
 				lines.append(["t", "Follow: the camera stays low behind %s. Drag or A and D swing round it, W and S come closer or go further." % name_words, ""])
 			_:
@@ -4926,32 +5350,26 @@ func _ui_render_page(top: bool) -> void:
 	elif page.begins_with("place:"):
 		var id := page.trim_prefix("place:")
 		var stage := str(_known.get(id, ""))
+		title = _ui_place_title(id)
+		lines.append(["h", "%s's words" % name_words, ""])
+		var words: Dictionary = _dict(_dict(world.get("place_words", {})).get(id, {}))
+		if str(words.get("text", "")) != "":
+			lines.append(["t", str(words.text), ""])
+			if _to_int(words.get("t", 0)) > 0:
+				lines.append(["d", _ui_when(_to_int(words.t)), ""])
+		elif stage == "sign":
+			lines.append(["t", "%s has noticed a sign of something here." % name_words, ""])
+		else:
+			lines.append(["t", "%s has no words about this place yet." % name_words, ""])
 		if stage == "found":
-			title = "Home" if id == str(_snapshot.get("home", "home")) else _ui_capital(_ui_place_words(id))
-		else:
-			var origin := str(_dict(_dict(world.get("place_words", {})).get(id, {})).get("origin_id", ""))
-			title = "Something beyond %s" % _ui_place_words(origin) if origin != "" else "A sign in the mist"
-		if stage == "":
-			lines.append(["d", "This is no longer known.", ""])
-		else:
-			lines.append(["h", "%s's words" % name_words, ""])
-			var words: Dictionary = _dict(_dict(world.get("place_words", {})).get(id, {}))
-			if str(words.get("text", "")) != "":
-				lines.append(["t", str(words.text), ""])
-				if _to_int(words.get("t", 0)) > 0:
-					lines.append(["d", _ui_when(_to_int(words.t)), ""])
-			elif stage == "sign":
-				lines.append(["t", "%s has noticed a sign of something here." % name_words, ""])
-			else:
-				lines.append(["t", "%s has no words about this place yet." % name_words, ""])
-			if stage == "found":
-				var things: Array = []
-				for entry in _item_nodes:
-					if str(entry.place) == id and (entry.node as Node3D).is_visible_in_tree():
-						things.append(["b", _ui_item_name("%s/%s" % [id, str(entry.id)]), "item:%s/%s" % [id, str(entry.id)]])
-				if not things.is_empty():
-					lines.append(["h", "Things here", ""])
-					lines.append_array(things)
+			# Only what is out now, for its hours.
+			var things: Array = []
+			for entry in _item_nodes:
+				if str(entry.place) == id and (entry.node as Node3D).is_visible_in_tree():
+					things.append(["b", _ui_item_name("%s/%s" % [id, str(entry.id)]), "item:%s/%s" % [id, str(entry.id)]])
+			if not things.is_empty():
+				lines.append(["h", "Things here", ""])
+				lines.append_array(things)
 		lines.append(["b", "Back to places", "index"])
 	elif page.begins_with("item:"):
 		var key := page.trim_prefix("item:")
@@ -4960,36 +5378,68 @@ func _ui_render_page(top: bool) -> void:
 		title = _ui_item_title(key)
 		lines.append(["d", "At %s" % _ui_place_words(place_id), ""])
 		lines.append(["h", "%s's words" % name_words, ""])
+		# Whether it is still placed here at all, and whether it is out now.
+		var placed := false
 		var visible_now := false
 		for entry in _item_nodes:
 			if "%s/%s" % [str(entry.place), str(entry.id)] == key:
+				placed = true
 				visible_now = (entry.node as Node3D).is_visible_in_tree()
-		if row.is_empty():
+		if row.is_empty() or not placed:
 			lines.append(["t", "This is no longer here.", ""])
-		elif str(row.get("text", "")) != "":
-			lines.append(["t", str(row.text), ""])
-			if _to_int(row.get("t", 0)) > 0:
-				lines.append(["d", _ui_when(_to_int(row.t)), ""])
-		elif not bool(row.get("observed", false)) and str(row.get("kind", "")) == "sight":
-			lines.append(["t", "%s has not described this yet." % name_words, ""])
 		else:
-			lines.append(["t", "%s has no words about this yet." % name_words, ""])
-		if not visible_now and not row.is_empty():
-			lines.append(["d", "%s cannot see this here now." % name_words, ""])
+			if str(row.get("text", "")) != "":
+				lines.append(["t", str(row.text), ""])
+				if _to_int(row.get("t", 0)) > 0:
+					lines.append(["d", _ui_when(_to_int(row.t)), ""])
+			elif not bool(row.get("observed", false)) and str(row.get("kind", "")) == "sight":
+				lines.append(["t", "%s has not described this yet." % name_words, ""])
+			else:
+				lines.append(["t", "%s has no words about this yet." % name_words, ""])
+			if not visible_now:
+				lines.append(["d", "%s cannot see this here now." % name_words, ""])
 		lines.append(["b", "Back to places", "index"])
-	var page_key := "%s|%s|%s" % [page, title, str(lines)]
+	var width := _ui_drawer_text_width()
+	var shape: Array = []
+	for line in lines:
+		shape.append([line[0], "" if str(line[0]) == "s" else line[1], line[2]])
+	var page_key := "%s|%s|%.1f|%s" % [page, title, width, str(shape)]
 	if page_key == _ui_page_key:
+		_ui_set_live(lines)
 		return
+	var was_journal := _ui_page_key.begins_with("journal|")
 	_ui_page_key = page_key
+	_ui_page_width = width
 	var scroll: ScrollContainer = _ui_parts.scroll
 	var keep := 0 if top else scroll.scroll_vertical
-	_ui_parts.drawer_title.text = title
 	var body: VBoxContainer = _ui_parts.body
+	# The journal entry being read (the first one showing), and how far down.
+	var anchor := ""
+	var anchor_offset := 0.0
+	var anchor_index := 0
+	if not top and page == "journal" and was_journal and keep > 0:
+		for child in body.get_children():
+			if child.has_meta("entry_key"):
+				var control := child as Control
+				if control.position.y + control.size.y > float(keep):
+					anchor = str(child.get_meta("entry_key"))
+					anchor_offset = control.position.y - float(keep)
+					break
+				anchor_index += 1
+	# The row the keyboard is on, to come back to by where it goes.
+	var focus_in_drawer := _ui_drawer_has_focus()
+	var focus_target := ""
+	if focus_in_drawer:
+		var owner := get_viewport().gui_get_focus_owner()
+		if owner.has_meta("target"):
+			focus_target = str(owner.get_meta("target"))
+	_ui_hold.clear()
+	_ui_live.clear()
+	_ui_parts.drawer_title.text = title
 	for child in body.get_children():
 		body.remove_child(child)
 		child.queue_free()
-	# The drawer's width less its padding and room for the scroll bar.
-	var width: float = {"wide": 340.0, "standard": 300.0}.get(_ui_mode, size.x - 16.0) - (16.0 if _ui_mode == "compact" else 24.0) - 14.0
+	var refocus: Control = null
 	for line in lines:
 		match str(line[0]):
 			"h":
@@ -4998,13 +5448,82 @@ func _ui_render_page(top: bool) -> void:
 				_ui_label(body, str(line[1]), false, false, 0, width)
 			"d":
 				_ui_label(body, str(line[1]), false, true, 0, width)
+			"s":
+				var live := _ui_label(body, str(line[1]), false, str(line[2]) == "dim", 0, width)
+				live.visible = str(line[1]) != ""
+				_ui_live.append(live)
+			"j":
+				var when := _ui_label(body, str(line[1]), false, true, 0, width)
+				when.set_meta("entry_key", str(line[2]))
 			"b":
 				var button := _ui_button(body, str(line[1]), _ui_open.bind(str(line[2])))
 				button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				button.clip_text = true
 				button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 				button.custom_minimum_size = Vector2(0.0, 36.0)
-	scroll.set_deferred("scroll_vertical", keep)
+				button.set_meta("target", str(line[2]))
+				if focus_target != "" and str(line[2]) == focus_target and refocus == null:
+					refocus = button
+			"m":
+				# First person's walk and turn, for a finger: held, as the keys.
+				var pad := GridContainer.new()
+				pad.columns = 2
+				pad.add_theme_constant_override("h_separation", 6)
+				pad.add_theme_constant_override("v_separation", 6)
+				body.add_child(pad)
+				for hold in [["Forward", "forward"], ["Back", "back"], ["Turn left", "left"], ["Turn right", "right"]]:
+					var held := Button.new()
+					held.text = str(hold[0])
+					held.focus_mode = Control.FOCUS_NONE
+					held.custom_minimum_size = Vector2(maxf(44.0, (width - 6.0) / 2.0), UI_BUTTON_HEIGHT)
+					held.button_down.connect(_ui_hold_set.bind(str(hold[1]), true))
+					held.button_up.connect(_ui_hold_set.bind(str(hold[1]), false))
+					pad.add_child(held)
+	if focus_in_drawer:
+		var again: Control = refocus if refocus != null else _ui_parts.close
+		again.grab_focus()
+	if anchor != "":
+		_ui_keep_anchor.call_deferred(anchor, anchor_offset, anchor_index, true)
+	else:
+		scroll.set_deferred("scroll_vertical", keep)
+
+
+# The live lines' words, in place.
+func _ui_set_live(lines: Array) -> void:
+	var index := 0
+	for line in lines:
+		if str(line[0]) != "s":
+			continue
+		if index < _ui_live.size() and is_instance_valid(_ui_live[index]):
+			var label: Label = _ui_live[index]
+			label.text = str(line[1])
+			label.visible = str(line[1]) != ""
+		index += 1
+
+
+# After the journal is built again: the entry being read back where it was.
+# The first call waits once more, for the scroll's range to take in the new
+# lines (it is worked out after the lines are laid out); "New lines" shows when
+# entries came in above it, and an entry that has gone (the journal keeps only
+# its newest) goes back to the top.
+func _ui_keep_anchor(key: String, offset: float, was_index: int, wait: bool) -> void:
+	if _ui == null or _ui_page != "journal":
+		return
+	if wait:
+		_ui_keep_anchor.call_deferred(key, offset, was_index, false)
+		return
+	var scroll: ScrollContainer = _ui_parts.scroll
+	var index := 0
+	for child in (_ui_parts.body as Control).get_children():
+		if not child.has_meta("entry_key"):
+			continue
+		if str(child.get_meta("entry_key")) == key:
+			scroll.scroll_vertical = int((child as Control).position.y - offset)
+			if index > was_index:
+				(_ui_parts.new_lines as Control).visible = true
+			return
+		index += 1
+	scroll.scroll_vertical = 0
 
 
 # --- the camera bar ---------------------------------------------------------
@@ -5087,10 +5606,32 @@ func ui_page_lines() -> Array:
 	if _ui == null:
 		return out
 	for child in (_ui_parts.body as Control).get_children():
+		if not (child as Control).visible:
+			continue
 		if child is Label:
 			out.append((child as Label).text)
 		elif child is Button:
 			out.append("[%s]" % (child as Button).text)
+		elif child is Container:
+			for held in child.get_children():
+				if held is Button:
+					out.append("[%s]" % (held as Button).text)
+	return out
+
+
+# The journal preview's rows: "when | words".
+func ui_preview_lines() -> Array:
+	var out: Array = []
+	if _ui == null:
+		return out
+	for row in (_ui_parts.preview_box as Control).get_children():
+		if row is Label:
+			out.append((row as Label).text)
+			continue
+		var parts := PackedStringArray()
+		for label in row.get_children():
+			parts.append((label as Label).text)
+		out.append(" | ".join(parts))
 	return out
 
 

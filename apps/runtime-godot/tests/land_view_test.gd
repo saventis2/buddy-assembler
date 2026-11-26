@@ -49,6 +49,8 @@ func _run_all() -> void:
 	_case("ui_world_keeps_to_the_world", func(): return _test_ui_world())
 	_case("ui_fits_every_size", func(): return _test_ui_layout())
 	_case("ui_reads_what_is_clicked", func(): return _test_ui_pick())
+	_case("ui_keys_wait_while_reading", func(): return _test_ui_keys())
+	_case("ui_follows_the_hours_and_the_day", func(): return _test_ui_hours())
 
 
 func _case(name: String, body: Callable) -> void:
@@ -485,6 +487,21 @@ func _land_entry(t: int, place_id: String, activity_id: String, text: String, ex
 	return entry
 
 
+func _key(code: Key) -> InputEventKey:
+	var key := InputEventKey.new()
+	key.physical_keycode = code
+	key.pressed = true
+	return key
+
+
+# The land's own lines, word for word (land_data.gd).
+const STEP_LINE := "I sat on the step with my feet in the dust."
+const STEP_SUN := "I sat on the step and let the sun get on my face."
+const STEP_NOTHING := "I sat on the step and did nothing at all, on purpose."
+const GATE_SIGN := "A worn line in the grass goes away from my door toward something straight and grey. Nothing I have seen so far is that straight."
+const BAT_TITLE := "[The dark shapes that fly round the roof at dusk]"
+
+
 # Off unless switched on; on, it adds no meshes to the land.
 func _test_ui_opt_in() -> Variant:
 	var land_all := {}
@@ -502,15 +519,24 @@ func _test_ui_opt_in() -> Variant:
 	var with_ui := _view(_ui_snap(profile))
 	var ui_meshes: int = with_ui.mesh_count()
 	var ui_made: bool = with_ui.ui_root() != null
+	with_ui._ui_open("index")
 	with_ui.set_snapshot(_snap(profile, NOW + 1))
 	var freed: bool = with_ui.ui_root() == null
+	var page_off: String = with_ui._ui_page
+	# On again: a whole new UI, its drawer closed and its words filled in.
+	with_ui.set_snapshot(_ui_snap(profile, NOW + 2))
+	with_ui.tick(0.0)
+	var again: bool = with_ui.ui_root() != null
+	var again_text: Dictionary = with_ui.ui_text()
 	_drop(with_ui)
 	if not ui_made:
 		return "prototype_ui should make the UI"
 	if ui_meshes != plain_meshes:
 		return "the UI should add no meshes: %d with it, %d without" % [ui_meshes, plain_meshes]
-	if not freed:
-		return "switching prototype_ui off should free the UI"
+	if not freed or page_off != "":
+		return "switching prototype_ui off should free the UI and close its drawer (page '%s')" % page_off
+	if not again or str(again_text.get("page", "x")) != "" or str((again_text.get("status", [""]) as Array)[0]) == "":
+		return "switching it on again should build it afresh, got %s" % str(again_text)
 	return ""
 
 
@@ -552,33 +578,61 @@ func _test_ui_status() -> Variant:
 	_drop(away)
 	if visiting[0] != "Pip is visiting." or visiting[1] != "Pip is away from the land.":
 		return "while it visits, got %s" % str(visiting)
+	# Out to the edge: a sign just seen is something noticed; a try that turns
+	# back is not. Neither names where.
+	for edge_row in [["blocked_at", ""], ["sign_of", "Pip has noticed something beyond here."]]:
+		var tried := [_entry(NOW - 3600, "yard", "tend_home"), _entry(NOW - 1, "yard", "explore", {edge_row[0]: "gate"})]
+		var trying := _view(_ui_snap(_profile(DAY3, ["gate"], "yard", tried, NOW + 600)))
+		trying.tick(0.0)
+		var words: Array = trying.ui_text()["status"]
+		_drop(trying)
+		if words[0] != "Pip is exploring near the yard." or words[1] != edge_row[1]:
+			return "walking out to the edge (%s), got %s" % [edge_row[0], str(words)]
 	return ""
 
 
-# Only lines the world wrote reach the UI; a place it has only a sign of is
-# never named; things are titled by its own name or its words for them.
+# Only the land's own words reach the UI, whatever a line's labels say; a
+# place it has only a sign of is never named; a thing goes by its own name
+# only once it has met it and the land's naming gave it, else by how it
+# describes it, and by nothing at all before it has noticed it.
 func _test_ui_world() -> Variant:
 	var journal := [
-		_land_entry(NOW - 9000, "yard", "step_sit", "I sat on the step with my feet in the dust."),
+		_land_entry(NOW - 9000, "yard", "step_sit", STEP_LINE),
+		_land_entry(NOW - 8800, "yard", "step_sit", STEP_SUN + " I liked that."),
+		_land_entry(NOW - 8600, "yard", "step_sit", STEP_SUN + " SECRET words about you"),
+		_land_entry(NOW - 8400, "yard", "step_sit", "SECRET unmarked line about you"),
+		_land_entry(NOW - 8200, "yard", "step_sit", STEP_NOTHING, {"voiced": true}),
 		_land_entry(NOW - 8000, "yard", "step_sit", "SECRET letter line", {"read_letters": ["l1"]}),
 		_land_entry(NOW - 7000, "yard", "step_sit", "SECRET plan line", {"because": "suggestion"}),
 		_land_entry(NOW - 6000, "yard", "step_sit", "SECRET companion line", {"companion_name": "Sam"}),
 		_land_entry(NOW - 5000, "visiting", "step_sit", "SECRET visit line"),
 		_land_entry(NOW - 4000, "home", "glowing_box", "SECRET glowing box line"),
 		_land_entry(NOW - 3000, "yard", "chat_reply", "SECRET unknown line"),
-		_land_entry(NOW - 2000, "yard", "edge", "Not far off, something glints.", {"sign_of": "gate"}),
+		_land_entry(NOW - 2000, "yard", "edge", GATE_SIGN, {"sign_of": "gate"}),
 		_land_entry(NOW - 1000, "yard", "step_sit", "SECRET newest line", {"read_letters": ["l2"]}),
 	]
 	var profile := _profile(DAY3, ["gate"], "yard", journal, 0)
-	profile["mind"]["seen"] = {"grey_feather": NOW - 8500}
-	profile["mind"]["things"] = {"wren": {"met": 4, "first_t": NOW - 9000, "last_t": NOW - 8000, "name": "the little shouter", "named_t": NOW - 8000}}
+	profile["mind"]["seen"] = {"grey_feather": NOW - 8500, "roof_shouter": NOW - 9000, "dusk_flitters": NOW - 9000}
+	profile["mind"]["things"] = {
+		# A name that is not one the land's naming gives: never shown.
+		"wren": {"met": 4, "first_t": NOW - 9000, "last_t": NOW - 8000, "name": "SECRET person-derived name", "named_t": NOW - 8000},
+		# The land's naming, at a naming: its own name.
+		"bat": {"met": 4, "first_t": NOW - 9000, "last_t": NOW - 8000, "name": "the dusk flitters", "named_t": NOW - 8000},
+		# The land's kind of name, but never given at a naming.
+		"moon": {"met": 3, "first_t": NOW - 9000, "last_t": NOW - 8000, "name": "the night light", "named_t": 0},
+		# Named, but never met or seen: nothing yet.
+		"moth": {"met": 0, "first_t": 0, "last_t": 0, "name": "the night bumper", "named_t": NOW - 8000},
+	}
 	var world := LandView.ui_world_from(profile, LandData.LAND)
 	var dumped := JSON.stringify(world)
 	if dumped.contains("SECRET"):
 		return "a private line reached the UI: %s" % dumped
 	var lines: Array = world["journal"]
-	if lines.size() != 2 or str((lines[0] as Dictionary)["text"]) != "Not far off, something glints.":
-		return "expected the two world lines, newest first, got %s" % str(lines)
+	var texts: Array = []
+	for line in lines:
+		texts.append(str((line as Dictionary)["text"]))
+	if texts != [GATE_SIGN, STEP_SUN + " I liked that.", STEP_LINE]:
+		return "expected the three lines in the land's own words, newest first, got %s" % str(texts)
 	if str(world["last_label"]) != "":
 		return "the newest decision is private, so no activity should show, got '%s'" % world["last_label"]
 	var gate: Dictionary = (world["place_words"] as Dictionary).get("gate", {})
@@ -587,30 +641,81 @@ func _test_ui_world() -> Variant:
 	var feather: Dictionary = (world["item_words"] as Dictionary).get("yard/grey_feather", {})
 	if not bool(feather.get("observed", false)) or str(feather.get("text", "")) == "":
 		return "the grey feather was seen and should have its line, got %s" % str(feather)
-	var wren: Dictionary = (world["item_words"] as Dictionary).get("yard/wren", {})
-	if str(wren.get("title", "")) != "the little shouter":
-		return "the wren should go by its own name, got %s" % str(wren)
-	for key in (world["item_words"] as Dictionary).keys():
+	var item_words: Dictionary = world["item_words"]
+	for row in [["yard/wren", "the small brown bird that shouts at me"], ["yard/bat", "the dusk flitters"],
+			["yard/moon", "the big light in the sky at night"], ["yard/moth", ""]]:
+		var title := str(_dict_of(item_words.get(row[0], {})).get("title", "?"))
+		if title != str(row[1]):
+			return "%s should be titled '%s', got '%s'" % [row[0], row[1], title]
+	for key in item_words.keys():
 		if not DAY3.has(str(key).get_slice("/", 0)):
 			return "%s is at a place it has not found" % key
-	var view := _view(_ui_snap(profile))
+	# Every page and caption the UI shows, from the same profile.
+	var view := _view(_ui_snap(profile, NOW, true))
 	view.tick(0.0)
+	var shown: Array = []
+	for page in ["index", "journal", "place:yard", "place:gate", "item:yard/wren", "item:yard/moth", "item:yard/bat"]:
+		view._ui_open(page)
+		shown.append_array([view.ui_text()["title"]] + view.ui_page_lines())
 	view._ui_open("index")
 	var index: Array = view.ui_page_lines()
 	view._ui_open("place:gate")
 	var sign_title: String = view.ui_text()["title"]
 	var sign_page: Array = view.ui_page_lines()
+	var moth_title: String = view._ui_item_title("yard/moth")
+	shown.append_array(view.ui_preview_lines())
 	_drop(view)
+	if str(shown).contains("SECRET"):
+		return "a private line reached a page: %s" % str(shown)
+	if moth_title != "Something here":
+		return "a thing it has not noticed should be just something here, got '%s'" % moth_title
 	if not index.has("[Something beyond the yard]"):
 		return "the index should list the gate as something beyond the yard, got %s" % str(index)
 	if sign_title != "Something beyond the yard" or str(index + sign_page).contains("the gate"):
 		return "the gate must not be named before it is found: %s / %s" % [sign_title, str(sign_page)]
+	# Its newest activity, when public, in the land's words, not the line's own.
+	var plain := _profile(DAY3, [], "yard", [_land_entry(NOW - 600, "yard", "step_sit", STEP_LINE, {"activity_label": "SECRET label"})], 0)
+	var plain_label := str(LandView.ui_world_from(plain, LandData.LAND)["last_label"])
+	if plain_label != "sat on the step":
+		return "the newest activity should be the land's own label, got '%s'" % plain_label
 	return ""
 
 
-# Wide, standard and compact: every part inside the view, none on another.
+func _dict_of(value: Variant) -> Dictionary:
+	return value if typeof(value) == TYPE_DICTIONARY else {}
+
+
+# Wide, standard and compact: every part inside the view, none on another;
+# and with a very long name, the first-person camera, and a resize within the
+# compact layout, still all inside.
 func _test_ui_layout() -> Variant:
-	var profile := _profile(DAY3, ["gate"], "yard", [_land_entry(NOW - 600, "yard", "step_sit", "I sat on the step.")], NOW + 600)
+	var profile := _profile(DAY3, ["gate"], "yard", [_land_entry(NOW - 600, "yard", "step_sit", STEP_LINE)], NOW + 600)
+	var long_snap := _ui_snap(profile)
+	var long_name := "Bartholomew Fizzlewick the Third, of the Yard and the Big Tree"
+	long_snap["name"] = long_name
+	var long_view = LandView.new()
+	long_view.live = false
+	long_view.size = Vector2(756, 480)
+	add_child(long_view)
+	long_view.set_snapshot(long_snap)
+	long_view.tick(0.0)
+	long_view.set_camera_mode("first_person")
+	var bar_rect: Rect2 = (long_view._ui_parts.bar as Control).get_rect()
+	var back: Button = long_view._ui_parts.back
+	var back_words := [back.text, back.tooltip_text]
+	long_view.size = Vector2(620, 400)
+	long_view._ui_open("journal")
+	long_view.size = Vector2(480, 320)
+	var drawer_rect: Rect2 = (long_view._ui_parts.drawer as Control).get_rect()
+	var small_bar: Rect2 = (long_view._ui_parts.bar as Control).get_rect()
+	_drop(long_view)
+	if not Rect2(Vector2.ZERO, Vector2(756, 480)).grow(0.5).encloses(bar_rect):
+		return "with a long name the camera bar %s should fit 756 x 480" % str(bar_rect)
+	if back_words[0] != "Back to buddy" or back_words[1] != "Back to %s" % long_name:
+		return "a long name should shorten to Back to buddy, with the name in its tooltip: %s" % str(back_words)
+	var small := Rect2(Vector2.ZERO, Vector2(480, 320)).grow(0.5)
+	if not small.encloses(drawer_rect) or not small.encloses(small_bar):
+		return "after 620 -> 480 the drawer %s and the bar %s should fit 480 x 320" % [str(drawer_rect), str(small_bar)]
 	for row in [[Vector2(480, 320), "compact"], [Vector2(756, 480), "standard"], [Vector2(1280, 760), "wide"]]:
 		var view = LandView.new()
 		view.live = false
@@ -675,4 +780,77 @@ func _test_ui_pick() -> Variant:
 		return "a click in the empty sky should pick nothing, got %s" % str(sky)
 	if page != "item:yard/grey_feather" or title != "Something Pip noticed":
 		return "the click should open the feather's page, got page '%s' title '%s'" % [page, title]
+	# A place it has only a sign of is picked in its mist, by its sign words.
+	var signed := _profile(DAY3, ["gate"], "yard", [_land_entry(NOW - 600, "yard", "edge", GATE_SIGN, {"sign_of": "gate"})], 0)
+	var sign_view := _view(_ui_snap(signed))
+	sign_view.size = Vector2(1280, 760)
+	sign_view.tick(0.0)
+	var gate_at: Vector3 = (sign_view._all_points["gate"] as Vector3) + Vector3(0.0, 1.0, 0.0)
+	var sign_camera: Camera3D = sign_view._camera
+	sign_camera.look_at_from_position(gate_at + Vector3(0.0, 30.0, 12.0), gate_at, Vector3.UP)
+	var sign_pick: Dictionary = sign_view._ui_pick(sign_camera.unproject_position(gate_at))
+	_drop(sign_view)
+	if str(sign_pick.get("key", "")) != "gate" or str(sign_pick.get("title", "")) != "Something beyond the yard":
+		return "the gate's sign should be picked by its sign words, got %s" % str(sign_pick)
+	return ""
+
+
+# While the drawer is open the camera keys do nothing, also from a row of it
+# that has the keyboard, and Esc closes it (from that row too); closed, C
+# changes the camera again.
+func _test_ui_keys() -> Variant:
+	var view := _view(_ui_snap(_profile(DAY3, [], "yard", [_entry(NOW - 3600, "yard", "tend_home")], NOW + 600)))
+	view.tick(0.0)
+	view._ui_open("index")
+	var camera_was: String = view._camera_mode
+	var style_was: String = view._style()
+	for code in [KEY_C, KEY_SPACE, KEY_P, KEY_L]:
+		view._gui_input(_key(code))
+	var camera_reading: String = view._camera_mode
+	var style_reading: String = view._style()
+	(view._ui_parts.close as Control).grab_focus()
+	view.get_viewport().push_input(_key(KEY_C))
+	var camera_from_row: String = view._camera_mode
+	view.get_viewport().push_input(_key(KEY_ESCAPE))
+	var page_after_esc: String = view.ui_text()["page"]
+	var focus_after: bool = view.has_focus()
+	view._gui_input(_key(KEY_C))
+	var camera_after: String = view._camera_mode
+	_drop(view)
+	if camera_reading != camera_was or style_reading != style_was or camera_from_row != camera_was:
+		return "keys should not move the camera while reading: %s -> %s / %s, %s -> %s" % [camera_was, camera_reading, camera_from_row, style_was, style_reading]
+	if page_after_esc != "" or not focus_after:
+		return "Esc from a row should close the drawer and give the land the keyboard (page '%s', focus %s)" % [page_after_esc, focus_after]
+	if camera_after == camera_was:
+		return "with the drawer closed C should change the camera"
+	return ""
+
+
+# The bat goes in at 22:00 on its land: its open page says it cannot be seen
+# and its place's list drops it, with no new snapshot; past midnight the
+# preview's time becomes "Yesterday".
+func _test_ui_hours() -> Variant:
+	var profile := _profile(DAY3, [], "yard", [_land_entry(NOW - 600, "yard", "step_sit", STEP_LINE)], 0)
+	profile["mind"]["seen"] = {"dusk_flitters": NOW - 3000}
+	var view := _view(_ui_snap(profile, NOW, true))
+	view.tick(0.0)
+	var preview_before: Array = view.ui_preview_lines()
+	view._ui_open("place:yard")
+	var listed_before: bool = view.ui_page_lines().has(BAT_TITLE)
+	view._ui_open("item:yard/bat")
+	var page_before: Array = view.ui_page_lines()
+	_tick(view, 3660.0, 60.0)
+	var page_after: Array = view.ui_page_lines()
+	view._ui_open("place:yard")
+	var listed_after: bool = view.ui_page_lines().has(BAT_TITLE)
+	_tick(view, 7260.0, 60.0)
+	var preview_after: Array = view.ui_preview_lines()
+	_drop(view)
+	if not listed_before or listed_after:
+		return "the bat should be listed at 21:00 and not at 22:00 (%s, %s)" % [listed_before, listed_after]
+	var gone := "Pip cannot see this here now."
+	if page_before.has(gone) or not page_after.has(gone):
+		return "the bat's page should say it cannot be seen once it has gone in: %s / %s" % [str(page_before), str(page_after)]
+	if preview_before != ["20:50 | " + STEP_LINE] or preview_after != ["Yesterday | " + STEP_LINE]:
+		return "the preview should go from today's time to Yesterday at midnight: %s / %s" % [str(preview_before), str(preview_after)]
 	return ""
