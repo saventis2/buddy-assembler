@@ -1,11 +1,34 @@
 # Godot Upgrade Migration Plan (4.2.2 → current stable)
 
-Status: **PLAN ONLY — no code changes.** Backlog item **87**
+Status: **PR A in progress (2026-11-30), branch `feat/godot-4.6.3`.**
+The owner chose 4.6.3 on 2026-11-29, after a re-check under §3: 4.7.2 was
+out, but 4.6.3 matches the 4.6.2 launcher and this plan's audit. The
+upgrade lands before the land view stack's goldens (council Q8).
+
+How PR A differs from this plan, and why:
+- **Downloads are hash-checked.** Each Godot archive CI fetches is checked
+  against a pinned SHA256 before it is unpacked. `validate_ci_contract.py`
+  requires it.
+- **`.uid` files are committed (§5.1).** Main had begun ignoring `*.uid`
+  (#92), which suited a 4.2.2 project opened by a 4.6.2 launcher. That rule
+  is gone.
+- **Scenes are re-saved, importer output is not (§5.2).** The 24 `.tscn`
+  files were re-saved in 4.6 format: `load_steps` dropped, nothing else.
+  The 26 importer-generated `.tres` files under `content/imported/` were
+  left alone. Godot's saver drops their default-valued properties and
+  sorts their dictionaries, which would fight every re-import.
+- **`export_presets.cfg` is not regenerated (§5.4).** No editor dialog is
+  available here; CI's 4.6.3 export with the file as it stands is the check.
+- **Manual gates (§6).** The RC suite, the Plan 5 checklist and the overlay
+  checks need the owner on real hardware, against CI's exported artifact.
+- **No v0.1 tag existed to anchor a rollback (§7).** The anchor is main
+  `6d4731b`, the last 4.2.2 commit.
+
+Original status: plan only, backlog item **87**
 (`docs/product/IMPROVEMENT_BACKLOG_TOP_100.md`), gated as "explicit
 migration planning, not incidental work" per
 `docs/product/IMPROVEMENT_BACKLOG_BUILD_SEQUENCE.md` (Wave 4).
-Researched: 2026-07-13. Maintainer review and sign-off required before
-any upgrade PR is opened.
+Researched: 2026-07-13.
 
 ---
 

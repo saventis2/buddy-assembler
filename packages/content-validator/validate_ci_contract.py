@@ -14,7 +14,7 @@ from headless_suite import load_contract, load_toolchain
 
 _AUTHORITY_WORKFLOW_SHA256 = {
     ".github/workflows/runtime-smoke.yml": (
-        "0252f5a080ebca81e7e78a8624b3ea70d0577fb84beb8ca90422422952762a09"
+        "f1887ef824ee111a6d5ba5fea5f748f769b749a377f21d1b0bdc43cad914a3bf"
     ),
     ".github/workflows/python-lint.yml": (
         "6b44b48e07848c6e2fc4b97fdfff6ad616a925279c11600c80edca7d624a93a8"
@@ -65,6 +65,54 @@ def _workflow_cancels_only_superseded_pull_request_runs(workflow: str) -> bool:
         line for line in lines[end:] if line.strip() and not line.lstrip().startswith("#")
     ]
     return not following or not following[0][0].isspace()
+
+
+# Every Godot archive CI downloads is checked against its pinned SHA256 before
+# it is unpacked (council Q8, 2026-11-30): (pin, check, unpack) per archive,
+# with the check's own hash line first where the shell needs one.
+_GODOT_DOWNLOAD_CHECKS = (
+    (
+        "GODOT_LINUX_ZIP_SHA256",
+        (
+            'echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -',
+            "unzip -q godot.zip",
+        ),
+    ),
+    (
+        "GODOT_WINDOWS_ZIP_SHA256",
+        (
+            "$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()",
+            "if ($actual -ne $env:GODOT_WINDOWS_ZIP_SHA256) {",
+            "Expand-Archive -Path godot.zip -DestinationPath godot-bin",
+        ),
+    ),
+    (
+        "GODOT_TEMPLATES_SHA256",
+        (
+            "$actual = (Get-FileHash -Algorithm SHA256 templates.tpz).Hash.ToLower()",
+            "if ($actual -ne $env:GODOT_TEMPLATES_SHA256) {",
+            "Expand-Archive -Path templates.tpz -DestinationPath templates-extracted",
+        ),
+    ),
+)
+
+
+def _workflow_verifies_godot_downloads(workflow: str) -> list[str]:
+    """Name each Godot archive that lacks a SHA256 pin or a check before unpacking."""
+    unchecked: list[str] = []
+    blocks = _workflow_run_blocks(workflow)
+    for pin, sequence in _GODOT_DOWNLOAD_CHECKS:
+        pinned = re.findall(rf'^  {pin}: "[0-9a-f]{{64}}"$', workflow, re.MULTILINE)
+        in_order = [
+            block
+            for block in blocks
+            if all(block.count(line) == 1 for line in sequence)
+            and [block.index(line) for line in sequence]
+            == sorted(block.index(line) for line in sequence)
+        ]
+        if len(pinned) != 1 or len(in_order) != 1:
+            unchecked.append(pin)
+    return unchecked
 
 
 def _script_runs_exact_command(lines: list[str], command: tuple[str, ...]) -> bool:
@@ -567,6 +615,11 @@ def validate(repo: Path) -> list[str]:
             errors.append(
                 f"{label} workflow must cancel only superseded pull request runs, never main"
             )
+
+    for pin in _workflow_verifies_godot_downloads(workflow):
+        errors.append(
+            f"runtime workflow does not check a Godot download against {pin} before unpacking it"
+        )
 
     version_match = re.search(r'^\s*GODOT_VERSION:\s*"([^"]+)"\s*$', workflow, re.MULTILINE)
     release_match = re.search(r'^\s*GODOT_RELEASE:\s*"([^"]+)"\s*$', workflow, re.MULTILINE)

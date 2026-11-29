@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -279,6 +280,49 @@ class CiContractDriftTests(unittest.TestCase):
 
         errors = self._errors_after(mutate)
         self.assertIn(f"runtime workflow {self._CANCEL_RULE}", errors)
+
+    _HASH_RULE = "runtime workflow does not check a Godot download against"
+    _RUNTIME = ".github/workflows/runtime-smoke.yml"
+
+    def test_godot_download_without_its_hash_check_fails(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / self._RUNTIME,
+                'echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -',
+                'echo "checked later"',
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            f"{self._HASH_RULE} GODOT_LINUX_ZIP_SHA256 before unpacking it", errors
+        )
+
+    def test_godot_hash_check_must_come_before_unpacking(self) -> None:
+        unpack = "Expand-Archive -Path godot.zip -DestinationPath godot-bin"
+        digest = "$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()"
+
+        def mutate(root: Path) -> None:
+            path = root / self._RUNTIME
+            self._replace(path, unpack, 'Write-Host "unpacked above"')
+            self._replace(path, digest, f"{unpack}\n            {digest}")
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            f"{self._HASH_RULE} GODOT_WINDOWS_ZIP_SHA256 before unpacking it", errors
+        )
+
+    def test_godot_hash_pin_must_be_a_sha256(self) -> None:
+        def mutate(root: Path) -> None:
+            path = root / self._RUNTIME
+            text = path.read_text(encoding="utf-8")
+            unpinned, count = re.subn(
+                r'(GODOT_TEMPLATES_SHA256: ")[0-9a-f]{64}(")', r"\1to-be-pinned\2", text
+            )
+            self.assertEqual(count, 1)
+            path.write_text(unpinned, encoding="utf-8")
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"{self._HASH_RULE} GODOT_TEMPLATES_SHA256 before unpacking it", errors)
 
     def test_concurrency_block_cannot_gain_keys_past_a_gap(self) -> None:
         # YAML keeps the mapping open across blank and comment lines.

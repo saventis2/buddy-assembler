@@ -28,8 +28,8 @@ support for V1) are explicitly out of scope and won't be accepted.
   install -r requirements.txt` (currently just `Pillow`). Entry point is
   `python tools/importers/character_tooling_gui.py`; see
   `docs/WORKFLOW.md` for the operator flow.
-- **Godot runtime**: the v0.1 toolchain is pinned to **Godot 4.2.2-stable**
-  in `apps/runtime-godot/toolchain.json`. The `config/features="4.2"`
+- **Godot runtime**: the toolchain is pinned to **Godot 4.6.3-stable**
+  in `apps/runtime-godot/toolchain.json`. The `config/features="4.6"`
   value in `project.godot` is only the engine compatibility level, not the
   exact toolchain pin. Local gate scripts reject a different Godot version.
 - **Headless checks**: before proposing a runtime change, run

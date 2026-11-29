@@ -32,9 +32,15 @@ concurrency:
 # normal download/install logic unchanged.
 
 env:
-  GODOT_VERSION: "4.2.2"
-  GODOT_RELEASE: "4.2.2-stable"
-  GODOT_REPORTED_VERSION: "4.2.2.stable.official.15073afe3"
+  GODOT_VERSION: "4.6.3"
+  GODOT_RELEASE: "4.6.3-stable"
+  GODOT_REPORTED_VERSION: "4.6.3.stable.official.7d41c59c4"
+  # SHA256 of each official 4.6.3 download, as GitHub reports it for the release
+  # assets in both godotengine/godot and godotengine/godot-builds. A download
+  # that doesn't match is never unpacked.
+  GODOT_LINUX_ZIP_SHA256: "d0bc2113065e481c9c2c2b2c37daa4e8be3fe9e27f0ab9ab0b6096e9a37907f3"
+  GODOT_WINDOWS_ZIP_SHA256: "e39986a178d585ce7ac198fb8de6ea436366dc0cc00e594810c2e3e104c04b90"
+  GODOT_TEMPLATES_SHA256: "3fbe2c0e2dec9d537ab9ec97bcf8da91dcf23357fc51f67092dd068d839290a8"
   RCEDIT_VERSION: "2.0.0"
   RCEDIT_SHA256: "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a"
   RUNTIME_DIR: apps/runtime-godot
@@ -82,6 +88,7 @@ jobs:
           else
             curl -fsSL -o godot.zip \
               "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+            echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -
             unzip -q godot.zip
             mv "Godot_v${GODOT_RELEASE}_linux.x86_64" /usr/local/bin/godot
             chmod +x /usr/local/bin/godot
@@ -203,6 +210,11 @@ jobs:
           if (-not $godotConsole) {
             $url = "https://github.com/godotengine/godot/releases/download/$release/Godot_v${release}_win64.exe.zip"
             Invoke-WebRequest -Uri $url -OutFile godot.zip
+            $actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()
+            if ($actual -ne $env:GODOT_WINDOWS_ZIP_SHA256) {
+              Write-Error "Godot Windows archive SHA256 mismatch: expected $($env:GODOT_WINDOWS_ZIP_SHA256), got $actual"
+              exit 1
+            }
             Expand-Archive -Path godot.zip -DestinationPath godot-bin
             $godotConsole = Get-ChildItem $godotDir -Filter "Godot_v*_win64_console.exe" | Select-Object -First 1
             if (-not $godotConsole) {
@@ -243,6 +255,11 @@ jobs:
           } else {
             $url = "https://github.com/godotengine/godot/releases/download/$release/Godot_v${release}_export_templates.tpz"
             Invoke-WebRequest -Uri $url -OutFile templates.tpz
+            $actual = (Get-FileHash -Algorithm SHA256 templates.tpz).Hash.ToLower()
+            if ($actual -ne $env:GODOT_TEMPLATES_SHA256) {
+              Write-Error "Godot export templates SHA256 mismatch: expected $($env:GODOT_TEMPLATES_SHA256), got $actual"
+              exit 1
+            }
             New-Item -ItemType Directory -Force -Path $base | Out-Null
             Expand-Archive -Path templates.tpz -DestinationPath templates-extracted
             Get-ChildItem -Recurse "templates-extracted" -File | ForEach-Object {

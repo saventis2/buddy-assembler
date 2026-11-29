@@ -1,4 +1,4 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/buddy_overlay.gd" id="1"]
 [ext_resource type="Script" path="res://runtime/ui/chat_balloon.gd" id="2"]
@@ -609,7 +609,8 @@ theme_override_font_sizes/font_size = 15
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.9)
 theme_override_constants/outline_size = 4
-text = "Hi! I'm your new desktop buddy.\nRight-click me to sleep. Drag to move."
+text = "Hi! I'm your new desktop buddy.
+Right-click me to sleep. Drag to move."
 horizontal_alignment = 1
 autowrap_mode = 3
 
