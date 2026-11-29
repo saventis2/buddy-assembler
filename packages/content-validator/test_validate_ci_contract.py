@@ -324,6 +324,43 @@ class CiContractDriftTests(unittest.TestCase):
         errors = self._errors_after(mutate)
         self.assertIn(f"{self._HASH_RULE} GODOT_TEMPLATES_SHA256 before unpacking it", errors)
 
+    def test_godot_hash_check_cannot_be_dodged(self) -> None:
+        # Each dodge keeps the check's lines somewhere while the real download
+        # goes unchecked; the pinned install step must catch every one.
+        check = 'echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -'
+        step = "      - name: Install Godot ${{ env.GODOT_VERSION }} (headless Linux)\n"
+        decoy = (
+            "  decoy:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - name: Decoy\n        run: |\n          {check}\n"
+            "          unzip -q godot.zip\n\n  windows-export:\n"
+        )
+        dodges: dict[str, tuple[tuple[str, str], ...]] = {
+            "a decoy step carries the check": (
+                (f"            {check}\n", ""),
+                ("  windows-export:\n", decoy),
+            ),
+            "errexit switched off": ((f"            {check}\n", f"            set +e\n            {check}\n"),),
+            "check never runs": (
+                (f"            {check}\n", f"            if false; then\n            {check}\n            fi\n"),
+            ),
+            "block folded": ((f"{step}        run: |\n", f"{step}        run: >\n"),),
+            "step skipped": ((step, f"{step}        if: false\n"),),
+            "failure tolerated": ((step, f"{step}        continue-on-error: true\n"),),
+        }
+        for label, replacements in dodges.items():
+            with self.subTest(dodge=label):
+
+                def mutate(
+                    root: Path, replacements: tuple[tuple[str, str], ...] = replacements
+                ) -> None:
+                    for old, new in replacements:
+                        self._replace(root / self._RUNTIME, old, new)
+
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    f"{self._HASH_RULE} GODOT_LINUX_ZIP_SHA256 before unpacking it", errors
+                )
+
     def test_concurrency_block_cannot_gain_keys_past_a_gap(self) -> None:
         # YAML keeps the mapping open across blank and comment lines.
         for gap in ("\n", "\n# a note\n", "\n    # an indented note\n\n"):

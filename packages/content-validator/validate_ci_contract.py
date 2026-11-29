@@ -68,49 +68,121 @@ def _workflow_cancels_only_superseded_pull_request_runs(workflow: str) -> bool:
 
 
 # Every Godot archive CI downloads is checked against its pinned SHA256 before
-# it is unpacked (council Q8, 2026-11-30): (pin, check, unpack) per archive,
-# with the check's own hash line first where the shell needs one.
-_GODOT_DOWNLOAD_CHECKS = (
+# it is unpacked (council Q8, 2026-11-30). Each install step must run exactly
+# as pinned here, in its own job, with no condition and no tolerated failure,
+# so a decoy step elsewhere, a folded block, or a check switched off (set +e,
+# a wrapper) all fail. Fields: (pin, job, step name, shell, active run lines).
+_GODOT_INSTALL_STEPS = (
     (
-        "GODOT_LINUX_ZIP_SHA256",
+        'GODOT_LINUX_ZIP_SHA256',
+        'parse-and-smoke',
+        'Install Godot ${{ env.GODOT_VERSION }} (headless Linux)',
+        None,
         (
+            'set -euo pipefail',
+            'if [ "${{ steps.cache-godot-linux.outputs.cache-hit }}" = "true" ] && [ -x /usr/local/bin/godot ]; then',
+            'echo "Godot ${GODOT_RELEASE} restored from cache."',
+            'else',
+            'curl -fsSL -o godot.zip \\',
+            '"https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"',
             'echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -',
-            "unzip -q godot.zip",
+            'unzip -q godot.zip',
+            'mv "Godot_v${GODOT_RELEASE}_linux.x86_64" /usr/local/bin/godot',
+            'chmod +x /usr/local/bin/godot',
+            'fi',
+            'actual_version="$(godot --version)"',
+            'echo "Godot ${actual_version}"',
+            'if [ "${actual_version}" != "${GODOT_REPORTED_VERSION}" ]; then',
+            'echo "Expected exact Godot ${GODOT_REPORTED_VERSION}, got ${actual_version}" >&2',
+            'exit 1',
+            'fi',
         ),
     ),
     (
-        "GODOT_WINDOWS_ZIP_SHA256",
+        'GODOT_WINDOWS_ZIP_SHA256',
+        'windows-export',
+        'Install Godot ${{ env.GODOT_VERSION }} (Windows)',
+        'pwsh',
         (
-            "$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()",
-            "if ($actual -ne $env:GODOT_WINDOWS_ZIP_SHA256) {",
-            "Expand-Archive -Path godot.zip -DestinationPath godot-bin",
+            '$ErrorActionPreference = "Stop"',
+            '$release = $env:GODOT_RELEASE',
+            '$godotDir = Join-Path (Get-Location).Path "godot-bin"',
+            '$godotConsole = Get-ChildItem $godotDir -Filter "Godot_v*_win64_console.exe" -ErrorAction SilentlyContinue | Select-Object -First 1',
+            'if (-not $godotConsole) {',
+            '$url = "https://github.com/godotengine/godot/releases/download/$release/Godot_v${release}_win64.exe.zip"',
+            'Invoke-WebRequest -Uri $url -OutFile godot.zip',
+            '$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()',
+            'if ($actual -ne $env:GODOT_WINDOWS_ZIP_SHA256) {',
+            'Write-Error "Godot Windows archive SHA256 mismatch: expected $($env:GODOT_WINDOWS_ZIP_SHA256), got $actual"',
+            'exit 1',
+            '}',
+            'Expand-Archive -Path godot.zip -DestinationPath godot-bin',
+            '$godotConsole = Get-ChildItem $godotDir -Filter "Godot_v*_win64_console.exe" | Select-Object -First 1',
+            'if (-not $godotConsole) {',
+            'Write-Error "Godot archive did not contain the Windows console executable"',
+            'exit 1',
+            '}',
+            '} else {',
+            'Write-Host "Godot $release console/main executable pair restored from cache."',
+            '}',
+            '$godotExe = $godotConsole.FullName',
+            "$godotMainExe = $godotExe -replace '_console\\.exe$', '.exe'",
+            'if (-not (Test-Path -LiteralPath $godotMainExe)) {',
+            'Write-Error "Godot console companion executable is missing: $godotMainExe"',
+            'exit 1',
+            '}',
+            '$godotDir | Out-File -FilePath $env:GITHUB_PATH -Append',
+            '"GODOT_EXE=$godotExe" | Out-File -FilePath $env:GITHUB_ENV -Append',
+            '$versionOutput = @(& $godotExe --version 2>&1)',
+            '$versionExit = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }',
+            '$actualVersion = ($versionOutput -join "`n").Trim()',
+            'Write-Host "Godot $actualVersion"',
+            'if ($versionExit -ne 0 -or $actualVersion -ne $env:GODOT_REPORTED_VERSION) {',
+            'Write-Error "Expected exact Godot \'$($env:GODOT_REPORTED_VERSION)\', got exit=$versionExit output=\'$actualVersion\'"',
+            'exit 1',
+            '}',
         ),
     ),
     (
-        "GODOT_TEMPLATES_SHA256",
+        'GODOT_TEMPLATES_SHA256',
+        'windows-export',
+        'Install export templates',
+        'pwsh',
         (
-            "$actual = (Get-FileHash -Algorithm SHA256 templates.tpz).Hash.ToLower()",
-            "if ($actual -ne $env:GODOT_TEMPLATES_SHA256) {",
-            "Expand-Archive -Path templates.tpz -DestinationPath templates-extracted",
+            '$ErrorActionPreference = "Stop"',
+            '$release = $env:GODOT_RELEASE',
+            '$base = $env:GODOT_TEMPLATES_DIR',
+            '$cached = (Test-Path $base) -and ((Get-ChildItem $base -File -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0)',
+            'if ($cached) {',
+            'Write-Host "Export templates for $release restored from cache."',
+            '} else {',
+            '$url = "https://github.com/godotengine/godot/releases/download/$release/Godot_v${release}_export_templates.tpz"',
+            'Invoke-WebRequest -Uri $url -OutFile templates.tpz',
+            '$actual = (Get-FileHash -Algorithm SHA256 templates.tpz).Hash.ToLower()',
+            'if ($actual -ne $env:GODOT_TEMPLATES_SHA256) {',
+            'Write-Error "Godot export templates SHA256 mismatch: expected $($env:GODOT_TEMPLATES_SHA256), got $actual"',
+            'exit 1',
+            '}',
+            'New-Item -ItemType Directory -Force -Path $base | Out-Null',
+            'Expand-Archive -Path templates.tpz -DestinationPath templates-extracted',
+            'Get-ChildItem -Recurse "templates-extracted" -File | ForEach-Object {',
+            'Copy-Item $_.FullName (Join-Path $base $_.Name) -Force',
+            '}',
+            '}',
+            'Get-ChildItem $base | Select-Object -First 5',
         ),
     ),
 )
 
 
 def _workflow_verifies_godot_downloads(workflow: str) -> list[str]:
-    """Name each Godot archive that lacks a SHA256 pin or a check before unpacking."""
+    """Name each Godot archive whose download is not checked before unpacking."""
     unchecked: list[str] = []
-    blocks = _workflow_run_blocks(workflow)
-    for pin, sequence in _GODOT_DOWNLOAD_CHECKS:
+    for pin, job_id, name, shell, run_lines in _GODOT_INSTALL_STEPS:
         pinned = re.findall(rf'^  {pin}: "[0-9a-f]{{64}}"$', workflow, re.MULTILINE)
-        in_order = [
-            block
-            for block in blocks
-            if all(block.count(line) == 1 for line in sequence)
-            and [block.index(line) for line in sequence]
-            == sorted(block.index(line) for line in sequence)
-        ]
-        if len(pinned) != 1 or len(in_order) != 1:
+        if len(pinned) != 1 or not _required_step_enforces(
+            workflow, job_id, name, run_lines, required_shell=shell
+        ):
             unchecked.append(pin)
     return unchecked
 
@@ -527,11 +599,14 @@ def _required_step_enforces(
         if required_working_directory is not None:
             return False
     else:
-        if required_working_directory is None:
-            return False
+        working_directory: tuple[str, ...] = (
+            ()
+            if required_working_directory is None
+            else (f"        working-directory: {required_working_directory}",)
+        )
         canonical_step_lines = (
             f"        shell: {required_shell}",
-            f"        working-directory: {required_working_directory}",
+            *working_directory,
             "        run: |",
         )
     if not _required_step_has_only_canonical_direct_lines(
