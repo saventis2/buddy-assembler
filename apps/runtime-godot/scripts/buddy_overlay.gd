@@ -652,13 +652,24 @@ var _menu_rebuild_detail_panel: Control = null
 var _menu_rebuild_btn_compact: Button = null
 
 
+const PRIMARY_PREVIEW_ARG := "--primary-display-preview"
+const PREVIEW_POPUP_MARGIN := Vector2i(32, 48)
+var _primary_preview := false
+
+
 func _ready() -> void:
+    _primary_preview = OS.get_cmdline_user_args().has(PRIMARY_PREVIEW_ARG)
+    if _primary_preview and not _preview_root_fits():
+        push_error("Primary-display preview requires a positioned, borderless window inside the Windows primary work area.")
+        get_tree().quit(2)
+        return
     position = Vector2.ZERO
     _desktop_floor_offset_adjust = _read_floor_offset_adjust_setting()
     _ensure_wz_icon_root_setting()
     _draw_center = _floor_point()
     _configure_window()
-    _restore_window_state()
+    if not _primary_preview:
+        _restore_window_state()
     _load_content_pack()
 
     _engine.configure(int(AppState.profile.get("personality_seed", 0)))
@@ -701,9 +712,9 @@ func _exit_tree() -> void:
 
 
 func _configure_window() -> void:
-    # Force subwindows (like F10 settings) to become real OS windows,
-    # not embedded UI panels inside the transparent overlay viewport.
-    get_viewport().gui_embed_subwindows = false
+    # The normal transparent overlay uses native popouts. Preview panels
+    # stay inside the preview viewport, including their own submenus.
+    get_viewport().gui_embed_subwindows = _primary_preview
     get_viewport().transparent_bg = true
     DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
     DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_ALWAYS_ON_TOP, true)
@@ -737,6 +748,25 @@ func _toggle_sleep_state() -> void:
     queue_redraw()
 
 
+func _preview_root_fits() -> bool:
+    if OS.get_name() != "Windows" or DisplayServer.get_name() == "headless":
+        return false
+    var screen := DisplayServer.get_primary_screen()
+    var bounds := DisplayServer.screen_get_usable_rect(screen)
+    var actual := Rect2i(
+        DisplayServer.window_get_position_with_decorations(),
+        DisplayServer.window_get_size_with_decorations()
+    )
+    return actual.has_area() and bounds.encloses(actual) and DisplayServer.window_get_flag(DisplayServer.WINDOW_FLAG_BORDERLESS)
+
+
+static func preview_popup_position(origin: Vector2i, size: Vector2i, room: Vector2i) -> Vector2i:
+    var limit := room - size - PREVIEW_POPUP_MARGIN
+    if limit.x < PREVIEW_POPUP_MARGIN.x or limit.y < PREVIEW_POPUP_MARGIN.y:
+        return Vector2i(-1, -1)
+    return origin.clamp(PREVIEW_POPUP_MARGIN, limit)
+
+
 func _input(event: InputEvent) -> void:
     if event is InputEventKey:
         var key_event := event as InputEventKey
@@ -768,7 +798,7 @@ func _input(event: InputEvent) -> void:
                 _cycle_interaction_intensity()
             elif key_event.keycode == KEY_F3:
                 _cycle_quiet_strictness()
-            elif key_event.keycode == KEY_F8:
+            elif key_event.keycode == KEY_F8 and not _primary_preview:
                 _move_to_next_monitor()
             elif key_event.keycode == KEY_F9:
                 _cycle_pack()
@@ -844,7 +874,7 @@ func _input(event: InputEvent) -> void:
             if _hit_test(button_event.position):
                 _toggle_sleep_state()
 
-    if event is InputEventMouseMotion and _dragging:
+    if event is InputEventMouseMotion and _dragging and not _primary_preview:
         var mouse_pos := DisplayServer.mouse_get_position()
         var next_pos := mouse_pos - _drag_offset
         var screen_index := _screen_for_point(mouse_pos)
@@ -858,7 +888,12 @@ func _input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
     _poll_assembler_thread()
     _bob_time += delta
-    _update_window_roam(delta)
+    if _primary_preview:
+        if not _preview_root_fits():
+            get_tree().quit(2)
+            return
+    else:
+        _update_window_roam(delta)
     var base_center := _floor_point()
     if not _dragging and _state != "sleep":
         _draw_center = base_center + Vector2(
@@ -4552,6 +4587,9 @@ func _layout_popup_window(target_window: Window, is_open: bool, layout_config: D
     if not is_open:
         target_window.hide()
         return
+    if _primary_preview:
+        _layout_preview_popup(target_window, layout_config)
+        return
     var main_screen := DisplayServer.window_get_current_screen()
     var usable := DisplayServer.screen_get_usable_rect(main_screen)
     var base_size: Vector2i = layout_config.get("base_size", Vector2i(420, 320))
@@ -4572,6 +4610,33 @@ func _layout_popup_window(target_window: Window, is_open: bool, layout_config: D
     target_pos.x = clampi(target_pos.x, usable.position.x, max_x)
     target_pos.y = clampi(target_pos.y, usable.position.y, max_y)
     target_window.position = target_pos
+    target_window.show()
+    target_window.grab_focus()
+
+
+func _layout_preview_popup(target_window: Window, layout: Dictionary) -> void:
+    # Every preview panel and nested popup renders inside the root viewport.
+    # Even Godot's embedded title-bar drag is clipped by this native window.
+    if not _preview_root_fits() or not get_viewport().gui_embed_subwindows:
+        target_window.hide()
+        return
+    var room := Vector2i(get_viewport_rect().size)
+    var target_size: Vector2i = layout.get("base_size", Vector2i(420, 320))
+    var max_size := room - PREVIEW_POPUP_MARGIN * 2
+    var minimum: Vector2i = layout.get("min_size", Vector2i(320, 220))
+    if max_size.x < minimum.x or max_size.y < minimum.y:
+        target_window.hide()
+        return
+    target_window.gui_embed_subwindows = true
+    target_window.unresizable = true
+    target_window.min_size = minimum
+    target_window.size = target_size.clamp(minimum, max_size)
+    _layout_maple_window_chrome(target_window, layout)
+    var pos := preview_popup_position((room - target_window.size) / 2, target_window.size, room)
+    if pos.x < 0:
+        target_window.hide()
+        return
+    target_window.position = pos
     target_window.show()
     target_window.grab_focus()
 
