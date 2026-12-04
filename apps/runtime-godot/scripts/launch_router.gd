@@ -19,6 +19,12 @@ func _ready() -> void:
 	if args.has(AppState.WORLD_HOST_ARG):
 		add_child(WorldHost.new())
 		return
+	if args.has("--primary-display-preview"):
+		var overlay: GDScript = load("res://scripts/buddy_overlay.gd")
+		if not overlay.primary_preview_root_fits():
+			push_error("Primary-display preview requires the Windows primary work area.")
+			get_tree().quit(2)
+			return
 	# In the small-beginnings world a buddy from before is put away (backed up)
 	# and a new one wakes up on the land. Only a real launch does this; the
 	# CI modes above, the tests and the simulator never do. With the world host

@@ -659,7 +659,7 @@ var _primary_preview := false
 
 func _ready() -> void:
     _primary_preview = OS.get_cmdline_user_args().has(PRIMARY_PREVIEW_ARG)
-    if _primary_preview and not _preview_root_fits():
+    if _primary_preview and not primary_preview_root_fits():
         push_error("Primary-display preview requires a positioned, borderless window inside the Windows primary work area.")
         get_tree().quit(2)
         return
@@ -748,7 +748,7 @@ func _toggle_sleep_state() -> void:
     queue_redraw()
 
 
-func _preview_root_fits() -> bool:
+static func primary_preview_root_fits() -> bool:
     if OS.get_name() != "Windows" or DisplayServer.get_name() == "headless":
         return false
     var screen := DisplayServer.get_primary_screen()
@@ -889,7 +889,7 @@ func _process(delta: float) -> void:
     _poll_assembler_thread()
     _bob_time += delta
     if _primary_preview:
-        if not _preview_root_fits():
+        if not primary_preview_root_fits():
             get_tree().quit(2)
             return
     else:
@@ -3590,7 +3590,7 @@ func _refresh_letters_window() -> void:
         var header := Label.new()
         header.add_theme_color_override("font_color", MapleTheme.TEXT_DIM)
         header.add_theme_font_size_override("font_size", 12)
-        header.text = "%s · %s" % ["You" if from_you else _away_name(), _letters_when(int(letter.get("t", 0)))]
+        header.text = "%s Â· %s" % ["You" if from_you else _away_name(), _letters_when(int(letter.get("t", 0)))]
         _letters_rows.add_child(header)
         var body := Label.new()
         body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4090,7 +4090,7 @@ func _load_content_pack() -> void:
     var source_tier := str(loaded.get("source_tier", "selected"))
     if source_tier != "selected":
         print(
-            "content: pack fallback — tier=%s reason=%s errors_by_tier=%s"
+            "content: pack fallback â€” tier=%s reason=%s errors_by_tier=%s"
             % [source_tier, loaded.get("fallback_reason", ""), loaded.get("errors_by_tier", {})]
         )
 
@@ -4617,7 +4617,7 @@ func _layout_popup_window(target_window: Window, is_open: bool, layout_config: D
 func _layout_preview_popup(target_window: Window, layout: Dictionary) -> void:
     # Every preview panel and nested popup renders inside the root viewport.
     # Even Godot's embedded title-bar drag is clipped by this native window.
-    if not _preview_root_fits() or not get_viewport().gui_embed_subwindows:
+    if not primary_preview_root_fits() or not get_viewport().gui_embed_subwindows:
         target_window.hide()
         return
     var room := Vector2i(get_viewport_rect().size)
