@@ -51,7 +51,17 @@
     "res://content/core_pack/character/animations/gift_sheet.png",
     "res://content/core_pack/character/animations/visitor_sheet.png",
     "res://content/core_pack/effects/chair_basic/frames/000.png",
-    "res://content/core_pack/terrain/ground_citySG_bsc_0.png"
+    "res://content/core_pack/terrain/ground_citySG_bsc_0.png",
+    "res://content/land_pack/kaykit/building_dirt.gltf",
+    "res://content/land_pack/kaykit/building_home_A_red.gltf",
+    "res://content/land_pack/kaykit/hexagons_medieval.png",
+    "res://content/land_pack/kaykit/rock_single_A.gltf",
+    "res://content/land_pack/kaykit/rock_single_C.gltf",
+    "res://content/land_pack/kaykit/rock_single_E.gltf",
+    "res://content/land_pack/kaykit/tree_single_A.gltf",
+    "res://content/land_pack/kaykit/tree_single_B.gltf",
+    "res://content/land_pack/kaykit/waterplant_A.gltf",
+    "res://content/land_pack/kaykit/waterplant_C.gltf"
   ],
   "include_files": [
     "res://content/core_pack/manifest.json",
@@ -152,6 +162,26 @@
     "res://scripts/utility/prompt_cadence.gd",
     "res://scripts/visit_controller.gd",
     "res://scripts/visual/portable_buddy_fallback.gd",
-    "res://scripts/world_host.gd"
+    "res://scripts/world_host.gd",
+    "res://.godot/imported/building_dirt.gltf-6aa32602cab37217af731ec9a08ccad3.scn",
+    "res://.godot/imported/building_home_A_red.gltf-37afb5754b5a8aa33cc1973f7eefd800.scn",
+    "res://.godot/imported/hexagons_medieval.png-883dadd5001b7cc8055268e4bb7d8f96.ctex",
+    "res://.godot/imported/rock_single_A.gltf-b3652f80bfe1873ac0340336359a8ae8.scn",
+    "res://.godot/imported/rock_single_C.gltf-29f08f3f4bc7a67bc773cf6a30360af1.scn",
+    "res://.godot/imported/rock_single_E.gltf-fe410f184bd1b00f246a0439a5109115.scn",
+    "res://.godot/imported/tree_single_A.gltf-de9a9e782c131d6bf8b3b10222886427.scn",
+    "res://.godot/imported/tree_single_B.gltf-b77878bd336d5bbc4a7fa05688de9c4f.scn",
+    "res://.godot/imported/waterplant_A.gltf-b649de125a986a8597bd1257bf8fa727.scn",
+    "res://.godot/imported/waterplant_C.gltf-52eaa9adc4844ce4e18104e803e202ca.scn",
+    "res://content/land_pack/kaykit/building_dirt.gltf.import",
+    "res://content/land_pack/kaykit/building_home_A_red.gltf.import",
+    "res://content/land_pack/kaykit/hexagons_medieval.png.import",
+    "res://content/land_pack/kaykit/rock_single_A.gltf.import",
+    "res://content/land_pack/kaykit/rock_single_C.gltf.import",
+    "res://content/land_pack/kaykit/rock_single_E.gltf.import",
+    "res://content/land_pack/kaykit/tree_single_A.gltf.import",
+    "res://content/land_pack/kaykit/tree_single_B.gltf.import",
+    "res://content/land_pack/kaykit/waterplant_A.gltf.import",
+    "res://content/land_pack/kaykit/waterplant_C.gltf.import"
   ]
 }
