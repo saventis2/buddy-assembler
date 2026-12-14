@@ -41,8 +41,10 @@ Run `python validate_shipping_closure.py` from any directory to verify the
 two user packs, the development-pack boundary, and the reviewed Windows
 positive export declaration in `shipping_inventory.json`.
 
-`release_artifact_checks.py` reads the actual unencrypted Godot 4.2 PCK
-directory and compares it to that same contract. It also writes and verifies
+`release_artifact_checks.py` reads the actual unencrypted Godot PCK directory
+(format 2 from Godot 4.0 to 4.3, format 3 from 4.4 on), refuses a PCK built by
+any engine but the major.minor that `toolchain.json` pins, and compares it to
+that same contract. It also writes and verifies
 artifact-root-relative `SHA256SUMS` manifests. Run
 `python test_release_artifact_checks.py` for missing, mismatched, unlisted,
 unexpected-PCK-file, and PCK-parser negative coverage.

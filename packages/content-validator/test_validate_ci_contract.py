@@ -283,12 +283,90 @@ class CiContractDriftTests(unittest.TestCase):
 
     _HASH_RULE = "runtime workflow does not check a Godot download against"
     _RUNTIME = ".github/workflows/runtime-smoke.yml"
+    _LINUX_CHECK = (
+        'echo "${GODOT_LINUX_ZIP_SHA256}  ${unpack}/godot.zip" | sha256sum --check --strict -'
+    )
+    _TRIPWIRE_LAST_LINE = (
+        'echo "Repository is public: standard-runner Actions minutes are unbilled (council Q2)."'
+    )
+
+    def _after_tripwire(self, root: Path, line: str) -> None:
+        """Add a line to the Linux job's first run step, before Godot is installed."""
+        self._replace(
+            root / self._RUNTIME,
+            self._TRIPWIRE_LAST_LINE,
+            f"{self._TRIPWIRE_LAST_LINE}\n          {line}",
+        )
+
+    def test_godot_pin_cannot_be_overridden_or_twinned(self) -> None:
+        zeros = "0" * 64
+        cases = {
+            "an earlier step overrides it": (
+                "GODOT_LINUX_ZIP_SHA256",
+                lambda root: self._after_tripwire(
+                    root, f'echo "GODOT_LINUX_ZIP_SHA256={zeros}" >> "$GITHUB_ENV"'
+                ),
+            ),
+            "a twin in another case": (
+                "GODOT_TEMPLATES_SHA256",
+                lambda root: self._replace(
+                    root / self._RUNTIME,
+                    '  GODOT_TEMPLATES_SHA256: "',
+                    f'  godot_templates_sha256: "{zeros}"\n  GODOT_TEMPLATES_SHA256: "',
+                ),
+            ),
+        }
+        for label, (pin, mutate) in cases.items():
+            with self.subTest(case=label):
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    f"runtime workflow names {pin} outside its pin and its install step",
+                    errors,
+                )
+
+    def test_runner_environment_writes_must_be_known(self) -> None:
+        stand_in = 'echo "${RUNNER_TEMP}/stand-ins" >> "$GITHUB_PATH"'
+        errors = self._errors_after(lambda root: self._after_tripwire(root, stand_in))
+        self.assertIn(
+            "runtime workflow writes a runner environment file outside the known lines: "
+            + stand_in,
+            errors,
+        )
+
+    def test_project_features_may_carry_the_renderer_tag(self) -> None:
+        errors = self._errors_after(
+            lambda root: self._replace(
+                root / "apps/runtime-godot/project.godot",
+                'config/features=PackedStringArray("4.6")',
+                'config/features=PackedStringArray("4.6", "GL Compatibility")',
+            )
+        )
+        self.assertEqual(errors, [])
+
+    def test_project_features_must_lead_with_the_pinned_version(self) -> None:
+        for features in (
+            '"4.5"',
+            '"GL Compatibility", "4.6"',
+            '"4.6", "Forward Plus"',
+            '"4.6", "GL Compatibility", "C#"',
+        ):
+            with self.subTest(features=features):
+
+                def mutate(root: Path, features: str = features) -> None:
+                    self._replace(
+                        root / "apps/runtime-godot/project.godot",
+                        'config/features=PackedStringArray("4.6")',
+                        f"config/features=PackedStringArray({features})",
+                    )
+
+                errors = self._errors_after(mutate)
+                self.assertIn("project.godot feature version differs from toolchain.json", errors)
 
     def test_godot_download_without_its_hash_check_fails(self) -> None:
         def mutate(root: Path) -> None:
             self._replace(
                 root / self._RUNTIME,
-                'echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -',
+                self._LINUX_CHECK,
                 'echo "checked later"',
             )
 
@@ -327,7 +405,7 @@ class CiContractDriftTests(unittest.TestCase):
     def test_godot_hash_check_cannot_be_dodged(self) -> None:
         # Each dodge keeps the check's lines somewhere while the real download
         # goes unchecked; the pinned install step must catch every one.
-        check = 'echo "${GODOT_LINUX_ZIP_SHA256}  godot.zip" | sha256sum --check --strict -'
+        check = self._LINUX_CHECK
         step = "      - name: Install Godot ${{ env.GODOT_VERSION }} (headless Linux)\n"
         decoy = (
             "  decoy:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n"

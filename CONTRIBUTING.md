@@ -1,7 +1,7 @@
 # Contributing
 
 This repo ships a Windows desktop buddy app. The shipping runtime is the
-Godot 4.2 project under `apps/runtime-godot/`; the Python scripts at the
+Godot 4.6 project under `apps/runtime-godot/`; the Python scripts at the
 repo root are dev-host importer/tooling used to build internal content
 packs and are not part of the runtime.
 

@@ -13,7 +13,13 @@ from typing import Any
 
 PCK_MAGIC = b"GDPC"
 PCK_DIRECTORY_ENCRYPTED = 1
+# Godot 4.0 to 4.3 write PCK format 2, with the directory straight after the
+# header. Godot 4.4 and later write format 3: the header holds the directory's
+# offset (it sits at the end), and paths are stored without "res://".
+PCK_FORMATS = (2, 3)
+PCK_V3_HEADER_BYTES = 4 + 4 + 12 + 4 + 8 + 8 + 16 * 4
 CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (.+)$")
+TOOLCHAIN_PATH = Path(__file__).resolve().parents[2] / "apps" / "runtime-godot" / "toolchain.json"
 
 
 class PckFormatError(ValueError):
@@ -37,24 +43,47 @@ def _read_u64(handle: Any) -> int:
     return int(struct.unpack("<Q", _read_exact(handle, 8))[0])
 
 
-def read_pck_inventory(pck_path: Path) -> set[str]:
-    """Read the unencrypted Godot 4 PCK directory without extracting payloads."""
+def pinned_engine_version(toolchain_path: Path = TOOLCHAIN_PATH) -> tuple[int, int]:
+    """The Godot (major, minor) that toolchain.json pins, which builds the PCK."""
+    data: Any = json.loads(toolchain_path.read_text(encoding="utf-8"))
+    parts = str(data["godot_version"]).split(".")
+    return int(parts[0]), int(parts[1])
+
+
+def read_pck_inventory(pck_path: Path, engine: tuple[int, int] | None = None) -> set[str]:
+    """Read the unencrypted Godot 4 PCK directory without extracting payloads.
+
+    The PCK must come from ``engine`` (major, minor): by default the Godot
+    that toolchain.json pins.
+    """
+    expected_engine = engine if engine is not None else pinned_engine_version()
     paths: set[str] = set()
     with pck_path.open("rb") as handle:
         if _read_exact(handle, 4) != PCK_MAGIC:
             raise PckFormatError("missing Godot PCK header magic")
         pack_format = _read_u32(handle)
         engine_version = (_read_u32(handle), _read_u32(handle), _read_u32(handle))
-        if pack_format != 2:
+        if pack_format not in PCK_FORMATS:
             raise PckFormatError(f"unsupported PCK format {pack_format}")
-        if engine_version[:2] != (4, 2):
-            raise PckFormatError(f"unexpected PCK engine version {engine_version}")
+        if engine_version[:2] != expected_engine:
+            raise PckFormatError(
+                f"unexpected PCK engine version {engine_version}; "
+                f"the toolchain pins {expected_engine[0]}.{expected_engine[1]}"
+            )
         flags = _read_u32(handle)
         _read_u64(handle)  # file base; offsets are not needed for inventory.
+        directory_offset = _read_u64(handle) if pack_format == 3 else 0
         for _ in range(16):
             _read_u32(handle)
         if flags & PCK_DIRECTORY_ENCRYPTED:
             raise PckFormatError("encrypted PCK directories cannot be audited")
+        if pack_format == 3:
+            size = pck_path.stat().st_size
+            if not PCK_V3_HEADER_BYTES <= directory_offset < size:
+                raise PckFormatError(
+                    f"PCK directory offset {directory_offset} is outside the file"
+                )
+            handle.seek(directory_offset)
         file_count = _read_u32(handle)
         if file_count > 100_000:
             raise PckFormatError(f"implausible PCK file count {file_count}")
@@ -71,6 +100,8 @@ def read_pck_inventory(pck_path: Path) -> set[str]:
             _read_u64(handle)
             _read_exact(handle, 16)
             _read_u32(handle)
+            if pack_format == 3 and "://" not in path:
+                path = f"res://{path}"
             if not path.startswith("res://"):
                 raise PckFormatError(f"non-canonical PCK path {path!r}")
             if path in paths:
@@ -108,12 +139,14 @@ def compare_pck_inventory(expected: set[str], actual: set[str]) -> list[str]:
     return failures
 
 
-def verify_pck(pck_path: Path, contract_path: Path) -> list[str]:
+def verify_pck(
+    pck_path: Path, contract_path: Path, engine: tuple[int, int] | None = None
+) -> list[str]:
     contract = load_inventory_contract(contract_path)
     expected = set(contract["pck_files"])
     if not expected:
         return ["approved PCK inventory is empty"]
-    return compare_pck_inventory(expected, read_pck_inventory(pck_path))
+    return compare_pck_inventory(expected, read_pck_inventory(pck_path, engine))
 
 
 def _sha256(path: Path) -> str:
