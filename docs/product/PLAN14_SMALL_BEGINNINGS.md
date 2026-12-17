@@ -4,6 +4,9 @@ Started: 2026-11-16. Status: direction set by the owner (answers below); in
 build, see Progress. Written against `main` at b1cb579 (Plan 13 A1, A2, B1 to
 B3 and C1+C2 part 1 merged).
 
+See [next stages after the wildlife integration](PLAN14_NEXT_STAGES.md) for the
+proposed playthrough, Windows checks and roadmap from step 5 onward.
+
 ## Progress
 
 **Step 1a, the fast-forward tool: built 2026-11-17.**
