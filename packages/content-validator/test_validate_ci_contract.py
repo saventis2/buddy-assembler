@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -279,6 +280,164 @@ class CiContractDriftTests(unittest.TestCase):
 
         errors = self._errors_after(mutate)
         self.assertIn(f"runtime workflow {self._CANCEL_RULE}", errors)
+
+    _HASH_RULE = "runtime workflow does not check a Godot download against"
+    _RUNTIME = ".github/workflows/runtime-smoke.yml"
+    _LINUX_CHECK = (
+        'echo "${GODOT_LINUX_ZIP_SHA256}  ${unpack}/godot.zip" | sha256sum --check --strict -'
+    )
+    _TRIPWIRE_LAST_LINE = (
+        'echo "Repository is public: standard-runner Actions minutes are unbilled (council Q2)."'
+    )
+
+    def _after_tripwire(self, root: Path, line: str) -> None:
+        """Add a line to the Linux job's first run step, before Godot is installed."""
+        self._replace(
+            root / self._RUNTIME,
+            self._TRIPWIRE_LAST_LINE,
+            f"{self._TRIPWIRE_LAST_LINE}\n          {line}",
+        )
+
+    def test_godot_pin_cannot_be_overridden_or_twinned(self) -> None:
+        zeros = "0" * 64
+        cases = {
+            "an earlier step overrides it": (
+                "GODOT_LINUX_ZIP_SHA256",
+                lambda root: self._after_tripwire(
+                    root, f'echo "GODOT_LINUX_ZIP_SHA256={zeros}" >> "$GITHUB_ENV"'
+                ),
+            ),
+            "a twin in another case": (
+                "GODOT_TEMPLATES_SHA256",
+                lambda root: self._replace(
+                    root / self._RUNTIME,
+                    '  GODOT_TEMPLATES_SHA256: "',
+                    f'  godot_templates_sha256: "{zeros}"\n  GODOT_TEMPLATES_SHA256: "',
+                ),
+            ),
+        }
+        for label, (pin, mutate) in cases.items():
+            with self.subTest(case=label):
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    f"runtime workflow names {pin} outside its pin and its install step",
+                    errors,
+                )
+
+    def test_runner_environment_writes_must_be_known(self) -> None:
+        stand_in = 'echo "${RUNNER_TEMP}/stand-ins" >> "$GITHUB_PATH"'
+        errors = self._errors_after(lambda root: self._after_tripwire(root, stand_in))
+        self.assertIn(
+            "runtime workflow writes a runner environment file outside the known lines: "
+            + stand_in,
+            errors,
+        )
+
+    def test_project_features_may_carry_the_renderer_tag(self) -> None:
+        errors = self._errors_after(
+            lambda root: self._replace(
+                root / "apps/runtime-godot/project.godot",
+                'config/features=PackedStringArray("4.6")',
+                'config/features=PackedStringArray("4.6", "GL Compatibility")',
+            )
+        )
+        self.assertEqual(errors, [])
+
+    def test_project_features_must_lead_with_the_pinned_version(self) -> None:
+        for features in (
+            '"4.5"',
+            '"GL Compatibility", "4.6"',
+            '"4.6", "Forward Plus"',
+            '"4.6", "GL Compatibility", "C#"',
+        ):
+            with self.subTest(features=features):
+
+                def mutate(root: Path, features: str = features) -> None:
+                    self._replace(
+                        root / "apps/runtime-godot/project.godot",
+                        'config/features=PackedStringArray("4.6")',
+                        f"config/features=PackedStringArray({features})",
+                    )
+
+                errors = self._errors_after(mutate)
+                self.assertIn("project.godot feature version differs from toolchain.json", errors)
+
+    def test_godot_download_without_its_hash_check_fails(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / self._RUNTIME,
+                self._LINUX_CHECK,
+                'echo "checked later"',
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            f"{self._HASH_RULE} GODOT_LINUX_ZIP_SHA256 before unpacking it", errors
+        )
+
+    def test_godot_hash_check_must_come_before_unpacking(self) -> None:
+        unpack = "Expand-Archive -Path godot.zip -DestinationPath godot-bin"
+        digest = "$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()"
+
+        def mutate(root: Path) -> None:
+            path = root / self._RUNTIME
+            self._replace(path, unpack, 'Write-Host "unpacked above"')
+            self._replace(path, digest, f"{unpack}\n            {digest}")
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            f"{self._HASH_RULE} GODOT_WINDOWS_ZIP_SHA256 before unpacking it", errors
+        )
+
+    def test_godot_hash_pin_must_be_a_sha256(self) -> None:
+        def mutate(root: Path) -> None:
+            path = root / self._RUNTIME
+            text = path.read_text(encoding="utf-8")
+            unpinned, count = re.subn(
+                r'(GODOT_TEMPLATES_SHA256: ")[0-9a-f]{64}(")', r"\1to-be-pinned\2", text
+            )
+            self.assertEqual(count, 1)
+            path.write_text(unpinned, encoding="utf-8")
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"{self._HASH_RULE} GODOT_TEMPLATES_SHA256 before unpacking it", errors)
+
+    def test_godot_hash_check_cannot_be_dodged(self) -> None:
+        # Each dodge keeps the check's lines somewhere while the real download
+        # goes unchecked; the pinned install step must catch every one.
+        check = self._LINUX_CHECK
+        step = "      - name: Install Godot ${{ env.GODOT_VERSION }} (headless Linux)\n"
+        decoy = (
+            "  decoy:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - name: Decoy\n        run: |\n          {check}\n"
+            "          unzip -q godot.zip\n\n  windows-export:\n"
+        )
+        dodges: dict[str, tuple[tuple[str, str], ...]] = {
+            "a decoy step carries the check": (
+                (f"            {check}\n", ""),
+                ("  windows-export:\n", decoy),
+            ),
+            "errexit switched off": ((f"            {check}\n", f"            set +e\n            {check}\n"),),
+            "check never runs": (
+                (f"            {check}\n", f"            if false; then\n            {check}\n            fi\n"),
+            ),
+            "block folded": ((f"{step}        run: |\n", f"{step}        run: >\n"),),
+            "step skipped": ((step, f"{step}        if: false\n"),),
+            "failure tolerated": ((step, f"{step}        continue-on-error: true\n"),),
+        }
+        for label, replacements in dodges.items():
+            with self.subTest(dodge=label):
+
+                def mutate(
+                    root: Path, replacements: tuple[tuple[str, str], ...] = replacements
+                ) -> None:
+                    for old, new in replacements:
+                        self._replace(root / self._RUNTIME, old, new)
+
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    f"{self._HASH_RULE} GODOT_LINUX_ZIP_SHA256 before unpacking it", errors
+                )
 
     def test_concurrency_block_cannot_gain_keys_past_a_gap(self) -> None:
         # YAML keeps the mapping open across blank and comment lines.

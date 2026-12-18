@@ -1,7 +1,7 @@
 # Contributing
 
 This repo ships a Windows desktop buddy app. The shipping runtime is the
-Godot 4.2 project under `apps/runtime-godot/`; the Python scripts at the
+Godot 4.6 project under `apps/runtime-godot/`; the Python scripts at the
 repo root are dev-host importer/tooling used to build internal content
 packs and are not part of the runtime.
 
@@ -28,8 +28,8 @@ support for V1) are explicitly out of scope and won't be accepted.
   install -r requirements.txt` (currently just `Pillow`). Entry point is
   `python tools/importers/character_tooling_gui.py`; see
   `docs/WORKFLOW.md` for the operator flow.
-- **Godot runtime**: the v0.1 toolchain is pinned to **Godot 4.2.2-stable**
-  in `apps/runtime-godot/toolchain.json`. The `config/features="4.2"`
+- **Godot runtime**: the toolchain is pinned to **Godot 4.6.3-stable**
+  in `apps/runtime-godot/toolchain.json`. The `config/features="4.6"`
   value in `project.godot` is only the engine compatibility level, not the
   exact toolchain pin. Local gate scripts reject a different Godot version.
 - **Headless checks**: before proposing a runtime change, run

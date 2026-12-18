@@ -14,7 +14,7 @@ from headless_suite import load_contract, load_toolchain
 
 _AUTHORITY_WORKFLOW_SHA256 = {
     ".github/workflows/runtime-smoke.yml": (
-        "0252f5a080ebca81e7e78a8624b3ea70d0577fb84beb8ca90422422952762a09"
+        "2fd154cfe16723222a459b40a624b07a398074c46c81851e3d8f413e05e061dc"
     ),
     ".github/workflows/python-lint.yml": (
         "6b44b48e07848c6e2fc4b97fdfff6ad616a925279c11600c80edca7d624a93a8"
@@ -65,6 +65,193 @@ def _workflow_cancels_only_superseded_pull_request_runs(workflow: str) -> bool:
         line for line in lines[end:] if line.strip() and not line.lstrip().startswith("#")
     ]
     return not following or not following[0][0].isspace()
+
+
+# Every Godot archive CI downloads is checked against its pinned SHA256 before
+# it is unpacked (council Q8, 2026-11-30). Each install step must run exactly
+# as pinned here, in its own job, with no condition and no tolerated failure,
+# so a decoy step elsewhere, a folded block, or a check switched off inside
+# the step (set +e, a wrapper) all fail. The pins may not be named anywhere
+# else, and only known lines may write the runner's environment files. What
+# other steps do beyond that (a later reinstall, a changed cache step) is left
+# to the full-file digest above, which every workflow change must update.
+# Fields: (pin, job, step name, shell, active run lines).
+_GODOT_INSTALL_STEPS = (
+    (
+        'GODOT_LINUX_ZIP_SHA256',
+        'parse-and-smoke',
+        'Install Godot ${{ env.GODOT_VERSION }} (headless Linux)',
+        None,
+        (
+            'set -euo pipefail',
+            'if [ "${{ steps.cache-godot-linux.outputs.cache-hit }}" = "true" ] && [ -x /usr/local/bin/godot ]; then',
+            'echo "Godot ${GODOT_RELEASE} restored from cache."',
+            'else',
+            'unpack="$(mktemp -d)"',
+            'curl -fsSL -o "${unpack}/godot.zip" \\',
+            '"https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"',
+            'echo "${GODOT_LINUX_ZIP_SHA256}  ${unpack}/godot.zip" | sha256sum --check --strict -',
+            'unzip -q "${unpack}/godot.zip" -d "${unpack}"',
+            'mv "${unpack}/Godot_v${GODOT_RELEASE}_linux.x86_64" /usr/local/bin/godot',
+            'chmod +x /usr/local/bin/godot',
+            'fi',
+            'actual_version="$(godot --version)"',
+            'echo "Godot ${actual_version}"',
+            'if [ "${actual_version}" != "${GODOT_REPORTED_VERSION}" ]; then',
+            'echo "Expected exact Godot ${GODOT_REPORTED_VERSION}, got ${actual_version}" >&2',
+            'exit 1',
+            'fi',
+        ),
+    ),
+    (
+        'GODOT_WINDOWS_ZIP_SHA256',
+        'windows-export',
+        'Install Godot ${{ env.GODOT_VERSION }} (Windows)',
+        'pwsh',
+        (
+            '$ErrorActionPreference = "Stop"',
+            '$release = $env:GODOT_RELEASE',
+            '$godotDir = Join-Path (Get-Location).Path "godot-bin"',
+            '$godotConsole = $null',
+            'if ("${{ steps.cache-godot-windows.outputs.cache-hit }}" -eq "true") {',
+            '$godotConsole = Get-ChildItem $godotDir -Filter "Godot_v*_win64_console.exe" -ErrorAction SilentlyContinue | Select-Object -First 1',
+            '}',
+            'if (-not $godotConsole) {',
+            'if (Test-Path -LiteralPath $godotDir) { Remove-Item -LiteralPath $godotDir -Recurse -Force }',
+            '$url = "https://github.com/godotengine/godot/releases/download/$release/Godot_v${release}_win64.exe.zip"',
+            'Invoke-WebRequest -Uri $url -OutFile godot.zip',
+            '$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()',
+            'if ($actual -ne $env:GODOT_WINDOWS_ZIP_SHA256) {',
+            'Write-Error "Godot Windows archive SHA256 mismatch: expected $($env:GODOT_WINDOWS_ZIP_SHA256), got $actual"',
+            'exit 1',
+            '}',
+            'Expand-Archive -Path godot.zip -DestinationPath godot-bin',
+            '$godotConsole = Get-ChildItem $godotDir -Filter "Godot_v*_win64_console.exe" | Select-Object -First 1',
+            'if (-not $godotConsole) {',
+            'Write-Error "Godot archive did not contain the Windows console executable"',
+            'exit 1',
+            '}',
+            '} else {',
+            'Write-Host "Godot $release console/main executable pair restored from cache."',
+            '}',
+            '$godotExe = $godotConsole.FullName',
+            "$godotMainExe = $godotExe -replace '_console\\.exe$', '.exe'",
+            'if (-not (Test-Path -LiteralPath $godotMainExe)) {',
+            'Write-Error "Godot console companion executable is missing: $godotMainExe"',
+            'exit 1',
+            '}',
+            '$godotDir | Out-File -FilePath $env:GITHUB_PATH -Append',
+            '"GODOT_EXE=$godotExe" | Out-File -FilePath $env:GITHUB_ENV -Append',
+            '$versionOutput = @(& $godotExe --version 2>&1)',
+            '$versionExit = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }',
+            '$actualVersion = ($versionOutput -join "`n").Trim()',
+            'Write-Host "Godot $actualVersion"',
+            'if ($versionExit -ne 0 -or $actualVersion -ne $env:GODOT_REPORTED_VERSION) {',
+            'Write-Error "Expected exact Godot \'$($env:GODOT_REPORTED_VERSION)\', got exit=$versionExit output=\'$actualVersion\'"',
+            'exit 1',
+            '}',
+        ),
+    ),
+    (
+        'GODOT_TEMPLATES_SHA256',
+        'windows-export',
+        'Install export templates',
+        'pwsh',
+        (
+            '$ErrorActionPreference = "Stop"',
+            '$release = $env:GODOT_RELEASE',
+            '$base = $env:GODOT_TEMPLATES_DIR',
+            '$cached = ("${{ steps.cache-godot-templates-windows.outputs.cache-hit }}" -eq "true") -and (Test-Path $base) -and ((Get-ChildItem $base -File -ErrorAction SilentlyContinue | Measure-Object).Count -gt 0)',
+            'if ($cached) {',
+            'Write-Host "Export templates for $release restored from cache."',
+            '} else {',
+            '$unpack = Join-Path $env:RUNNER_TEMP "godot-templates-$release"',
+            'if (Test-Path -LiteralPath $unpack) { Remove-Item -LiteralPath $unpack -Recurse -Force }',
+            'New-Item -ItemType Directory -Path $unpack | Out-Null',
+            '$tpz = Join-Path $unpack "templates.tpz"',
+            '$url = "https://github.com/godotengine/godot/releases/download/$release/Godot_v${release}_export_templates.tpz"',
+            'Invoke-WebRequest -Uri $url -OutFile $tpz',
+            '$actual = (Get-FileHash -Algorithm SHA256 $tpz).Hash.ToLower()',
+            'if ($actual -ne $env:GODOT_TEMPLATES_SHA256) {',
+            'Write-Error "Godot export templates SHA256 mismatch: expected $($env:GODOT_TEMPLATES_SHA256), got $actual"',
+            'exit 1',
+            '}',
+            'if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }',
+            'New-Item -ItemType Directory -Force -Path $base | Out-Null',
+            'Expand-Archive -Path $tpz -DestinationPath (Join-Path $unpack "extracted")',
+            'Get-ChildItem -Recurse (Join-Path $unpack "extracted") -File | ForEach-Object {',
+            'Copy-Item $_.FullName (Join-Path $base $_.Name) -Force',
+            '}',
+            '}',
+            'Get-ChildItem $base | Select-Object -First 5',
+        ),
+    ),
+)
+
+
+def _workflow_verifies_godot_downloads(workflow: str) -> list[str]:
+    """Name each Godot archive whose download is not checked before unpacking."""
+    unchecked: list[str] = []
+    for pin, job_id, name, shell, run_lines in _GODOT_INSTALL_STEPS:
+        pinned = re.findall(rf'^  {pin}: "[0-9a-f]{{64}}"$', workflow, re.MULTILINE)
+        if len(pinned) != 1 or not _required_step_enforces(
+            workflow, job_id, name, run_lines, required_shell=shell
+        ):
+            unchecked.append(pin)
+    return unchecked
+
+
+# Lines that may write the runner's own environment files. Anything else that
+# names one could override a pin or put a stand-in tool on the PATH before an
+# install step runs.
+_KNOWN_RUNNER_ENV_WRITES = (
+    '"GODOT_TEMPLATES_DIR=$base" | Out-File -FilePath $env:GITHUB_ENV -Append',
+    "$godotDir | Out-File -FilePath $env:GITHUB_PATH -Append",
+    '"GODOT_EXE=$godotExe" | Out-File -FilePath $env:GITHUB_ENV -Append',
+    "$toolDir | Out-File -FilePath $env:GITHUB_PATH -Append",
+)
+_RUNNER_ENV_FILES = re.compile(r"GITHUB_ENV|GITHUB_PATH|BASH_ENV", re.IGNORECASE)
+
+
+def _godot_pins_named_elsewhere(workflow: str) -> list[str]:
+    """Name each Godot pin that appears beyond its definition and install step.
+
+    Matching ignores case, as Windows does for environment names, so a twin
+    spelled in lower case counts.
+    """
+    stray: list[str] = []
+    for pin, _job_id, _name, _shell, run_lines in _GODOT_INSTALL_STEPS:
+        allowed = 1 + sum(line.lower().count(pin.lower()) for line in run_lines)
+        if workflow.lower().count(pin.lower()) != allowed:
+            stray.append(pin)
+    return stray
+
+
+def _unknown_runner_env_writes(workflow: str) -> list[str]:
+    """Return lines that name a runner environment file but are not known."""
+    return [
+        line.strip()
+        for line in workflow.splitlines()
+        if _RUNNER_ENV_FILES.search(line)
+        and line.strip() not in _KNOWN_RUNNER_ENV_WRITES
+    ]
+
+
+# The editor writes the engine's major.minor first, then the renderer's tag
+# when it saves project.godot; this project renders with GL Compatibility.
+_PROJECT_FEATURES_LINE = re.compile(r"^config/features=PackedStringArray\((.*)\)$", re.MULTILINE)
+_PROJECT_RENDERER_FEATURE = "GL Compatibility"
+
+
+def _project_features_match(project: str, expected_version: str) -> bool:
+    """Whether config/features names the pinned major.minor, alone or with the renderer."""
+    lines = _PROJECT_FEATURES_LINE.findall(project)
+    if len(lines) != 1:
+        return False
+    return lines[0] in (
+        f'"{expected_version}"',
+        f'"{expected_version}", "{_PROJECT_RENDERER_FEATURE}"',
+    )
 
 
 def _script_runs_exact_command(lines: list[str], command: tuple[str, ...]) -> bool:
@@ -479,11 +666,14 @@ def _required_step_enforces(
         if required_working_directory is not None:
             return False
     else:
-        if required_working_directory is None:
-            return False
+        working_directory: tuple[str, ...] = (
+            ()
+            if required_working_directory is None
+            else (f"        working-directory: {required_working_directory}",)
+        )
         canonical_step_lines = (
             f"        shell: {required_shell}",
-            f"        working-directory: {required_working_directory}",
+            *working_directory,
             "        run: |",
         )
     if not _required_step_has_only_canonical_direct_lines(
@@ -568,6 +758,15 @@ def validate(repo: Path) -> list[str]:
                 f"{label} workflow must cancel only superseded pull request runs, never main"
             )
 
+    for pin in _workflow_verifies_godot_downloads(workflow):
+        errors.append(
+            f"runtime workflow does not check a Godot download against {pin} before unpacking it"
+        )
+    for pin in _godot_pins_named_elsewhere(workflow):
+        errors.append(f"runtime workflow names {pin} outside its pin and its install step")
+    for line in _unknown_runner_env_writes(workflow):
+        errors.append(f"runtime workflow writes a runner environment file outside the known lines: {line}")
+
     version_match = re.search(r'^\s*GODOT_VERSION:\s*"([^"]+)"\s*$', workflow, re.MULTILINE)
     release_match = re.search(r'^\s*GODOT_RELEASE:\s*"([^"]+)"\s*$', workflow, re.MULTILINE)
     reported_match = re.search(
@@ -580,7 +779,7 @@ def validate(repo: Path) -> list[str]:
     if reported_match is None or reported_match.group(1) != toolchain["reported_version"]:
         errors.append("runtime workflow GODOT_REPORTED_VERSION differs from toolchain.json")
     expected_feature = ".".join(toolchain["godot_version"].split(".")[:2])
-    if f'config/features=PackedStringArray("{expected_feature}")' not in project:
+    if not _project_features_match(project, expected_feature):
         errors.append("project.godot feature version differs from toolchain.json")
 
     required_ci_suite_command = (
