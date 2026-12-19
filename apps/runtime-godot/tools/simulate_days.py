@@ -71,7 +71,7 @@ def run_simulation(
         # Like the headless suite: a Windows import can exit 1 and still work,
         # so this only fills the cache and the simulation below decides.
         command_runner(
-            [godot, "--headless", "--path", str(project), "--import"],
+            [godot, "--headless", "--path", str(project), "--import", "--", NO_SAVE_ARG],
             capture_output=True,
             text=True,
             encoding="utf-8",
