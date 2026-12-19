@@ -1,11 +1,11 @@
 extends SceneTree
 
 # Renders the shipped land view from a made-up buddy to PNG files: the land
-# view's golden images (README, "Land view goldens"). Run it through
-# tools/land_view_goldens.py, which holds the machine lock, gives Godot a
-# scratch APPDATA and checks the engine version. By hand:
-#   godot --path apps/runtime-godot --rendering-driver opengl3 \
-#       -s res://tools/land_view/capture.gd -- --no-save --out=<dir> [--fault=card1px]
+# view's golden images (README, "Land view goldens"). Run it only through
+# tools/land_view_goldens.py, which holds the machine lock, checks the engine,
+# imports the project and gives Godot --no-save and a scratch user folder.
+# Godot writes its log to the user folder before any script runs, so this
+# script's own refusals (see refusal()) are the second line, not the first.
 #
 # Nothing in a shot can vary between runs: the profile, the clock, the time zone,
 # the weather, the camera, the card's art and the ticks are fixed, the view seeds
@@ -20,6 +20,8 @@ const WorldService = preload("res://scripts/services/world_service.gd")
 
 const NO_SAVE_ARG := "--no-save"
 const RESULT_PREFIX := "land_view_capture: RESULT "
+# A script error stops _run without quitting: give up rather than hang.
+const WATCHDOG_SECONDS := 60.0
 const SIZE := Vector2i(640, 400)
 # 2027-01-15 00:00 UTC. The time zone is UTC, so a shot's hour is its local hour.
 const DAY := 1799971200
@@ -43,7 +45,13 @@ const SHOTS := {
 
 
 func _initialize() -> void:
+	create_timer(WATCHDOG_SECONDS).timeout.connect(_give_up)
 	_run.call_deferred()
+
+
+func _give_up() -> void:
+	push_error("land_view_capture: gave up after %d s" % WATCHDOG_SECONDS)
+	quit(1)
 
 
 func _arg(name: String) -> String:
@@ -54,9 +62,11 @@ func _arg(name: String) -> String:
 
 
 func _run() -> void:
-	var refusal := _refusal()
-	if refusal != "":
-		push_error("land_view_capture: " + refusal)
+	var os_name := OS.get_name()
+	var why := refusal(OS.get_cmdline_user_args(), DisplayServer.get_name(), os_name,
+		OS.get_environment("USERPROFILE" if os_name == "Windows" else "HOME"), OS.get_user_data_dir())
+	if why != "":
+		push_error("land_view_capture: " + why)
 		quit(2)
 		return
 	var out := _arg("out")
@@ -68,6 +78,10 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	var layout := WorldService.new().town_map(LandData.LAND)
 	var frames := _card_frames()
+	if frames.is_empty():
+		push_error("land_view_capture: the card art did not load; import the project first")
+		quit(1)
+		return
 	var shots := {}
 	for shot_name in SHOTS.keys():
 		shots[shot_name] = await _shot(str(shot_name), SHOTS[shot_name], layout, frames, out, fault)
@@ -80,27 +94,26 @@ func _run() -> void:
 		"renderer": "%s/%s" % [RenderingServer.get_current_rendering_driver_name(), RenderingServer.get_current_rendering_method()],
 		"gpu": "%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_vendor()],
 		"driver": " ".join(driver) if not driver.is_empty() else RenderingServer.get_video_adapter_api_version(),
-		"size": [SIZE.x, SIZE.y],
 		"fault": fault,
 		"shots": shots,
 	}))
 	quit(0)
 
 
-# Why it must not run, or "". The save files stay shut with --no-save, and a
-# scratch APPDATA keeps even Godot's own logs and shader cache out of the real
-# user folder. The headless renderer draws nothing.
-func _refusal() -> String:
-	if not OS.get_cmdline_user_args().has(NO_SAVE_ARG):
+# Why it must not run, or "". The save files stay shut with --no-save (AppState
+# also starts without them for this script), and a scratch user folder keeps
+# Godot's own files out of the real one. The headless renderer draws nothing.
+# Static, so tests/land_view_capture_test.gd can check every refusal.
+static func refusal(user_args: PackedStringArray, display: String, os_name: String, home: String, data_dir: String) -> String:
+	if not user_args.has(NO_SAVE_ARG):
 		return "refusing to run without %s" % NO_SAVE_ARG
-	if DisplayServer.get_name() == "headless":
-		return "needs a real renderer: the headless one draws nothing"
-	var windows := OS.get_name() == "Windows"
-	var home := OS.get_environment("USERPROFILE" if windows else "HOME").replace("\\", "/").trim_suffix("/")
-	var data := OS.get_user_data_dir().replace("\\", "/")
-	var real := home + ("/AppData/Roaming/" if windows else "/.local/share/")
+	home = home.replace("\\", "/").trim_suffix("/")
+	var data := data_dir.replace("\\", "/")
+	var real := home + str({"Windows": "/AppData/Roaming/", "macOS": "/Library/Application Support/"}.get(os_name, "/.local/share/"))
 	if home == "" or data.to_lower().begins_with(real.to_lower()):
 		return "refusing to run in the real user folder (%s): give it a scratch APPDATA" % data
+	if display == "headless":
+		return "needs a real renderer: the headless one draws nothing"
 	return ""
 
 
@@ -110,6 +123,8 @@ func _card_frames() -> Dictionary:
 	var frames := {}
 	for state in CARD_STATES:
 		var texture := load(PACK + str(sprites[state])) as Texture2D
+		if texture == null:
+			return {}
 		frames[state] = {"frames": [texture], "pivots": [Vector2(-1.0, -1.0)], "seconds": 0.5, "ping_pong": false}
 	return frames
 

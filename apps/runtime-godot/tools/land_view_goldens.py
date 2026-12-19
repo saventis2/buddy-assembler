@@ -2,42 +2,35 @@
 """The land view's golden images: check them, or bless new ones.
 
 tools/land_view/capture.gd renders the shipped land view from a made-up buddy,
-with a real renderer, a fixed clock, fixed cameras and the shipped card art.
-This compares those images with the goldens in tools/land_view/goldens/, or
-blesses new ones. See apps/runtime-godot/README.md ("Land view goldens").
+with a real renderer, a fixed clock and fixed cameras. `check` compares those
+shots with the goldens in tools/land_view/goldens/, and on every run proves it
+still sees the card moved by one pixel. `bless` writes new goldens, and a sheet
+of old against new for the owner's sign-off. See apps/runtime-godot/README.md
+("Land view goldens").
 
-    python apps/runtime-godot/tools/land_view_goldens.py check --godot <exe> [--fault card1px]
-    python apps/runtime-godot/tools/land_view_goldens.py bless --godot <exe> \\
-        --approved-by <owner> --reason "<why the view changed>"
+    python apps/runtime-godot/tools/land_view_goldens.py check --godot <exe>
+    python apps/runtime-godot/tools/land_view_goldens.py bless --godot <exe> --reason "<why>"
 
-goldens.json records the commit, engine, renderer, GPU and driver that made the
-goldens, and the tolerance. Another machine renders other pixels, so a check
-there stops as "not comparable" (exit 3) instead of giving a verdict.
-
-Blessing renders three times. Two renders must match within the tolerance (the
-goldens reproduce), and one with the card moved a pixel must not (the compare
-catches drift). Only then does it write the goldens, and a sheet of old against
-new for the owner's sign-off. `check --fault card1px` shows a check failing on
-that drift.
-
-Every run holds the machine lock (one Godot suite or capture at a time; a
-blocked run exits 75), and starts Godot with --no-save and a fresh scratch
-APPDATA, so the save files and the real user folder are never touched.
+Exit codes: 0 pass, 1 the images fail, 2 usage, 3 not comparable on this
+machine, 4 no verdict (the tool could not run), 75 another Godot run holds the
+machine lock.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -53,25 +46,34 @@ RESULT_PREFIX = "land_view_capture: RESULT "
 NO_SAVE_ARG = "--no-save"
 FAULT = "card1px"
 # A verdict only means something where these match the goldens'.
-MACHINE_KEYS = ("engine", "renderer", "gpu", "driver", "size")
+MACHINE_KEYS = ("engine", "renderer", "gpu", "driver")
+# Godot's user, cache and config folders all go to each run's scratch folder.
+SCRATCH_ENV = ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
+SHOT_NAME = re.compile(r"[a-z][a-z0-9_]*")
 TIMEOUT_SECONDS = 300
+FAIL_EXIT = 1
 NOT_COMPARABLE_EXIT = 3
+NO_VERDICT_EXIT = 4
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
 class GoldenError(Exception):
-    """A run that cannot give a verdict; the message says why."""
+    """A run that ends early; the message says why, the code what it means."""
 
-    def __init__(self, message: str, code: int = 1) -> None:
+    def __init__(self, message: str, code: int = NO_VERDICT_EXIT) -> None:
         super().__init__(message)
         self.code = code
 
 
+def _output(*streams: object) -> str:
+    return "".join(s.decode("utf-8", "replace") if isinstance(s, bytes) else s if isinstance(s, str) else "" for s in streams)
+
+
 def run_godot(runner: Runner, godot: str, args: list[str], user_args: list[str]) -> subprocess.CompletedProcess[str]:
-    """Every Godot launch: --no-save first, and a scratch APPDATA of its own."""
+    """Every Godot launch: --no-save first, and a scratch user folder of its own."""
     with tempfile.TemporaryDirectory(prefix="land_view_appdata_", ignore_cleanup_errors=True) as scratch:
-        env = dict(os.environ, APPDATA=scratch, XDG_DATA_HOME=scratch)
+        env = dict(os.environ, **{key: scratch for key in SCRATCH_ENV})
         try:
             return runner(
                 [godot, *args, "--", NO_SAVE_ARG, *user_args],
@@ -84,13 +86,16 @@ def run_godot(runner: Runner, godot: str, args: list[str], user_args: list[str])
                 env=env,
             )
         except subprocess.TimeoutExpired as exc:
-            raise GoldenError(f"Godot timed out after {TIMEOUT_SECONDS} s: {args}") from exc
+            raise GoldenError(f"Godot timed out after {TIMEOUT_SECONDS} s: {args}\n{_output(exc.stdout, exc.stderr)[-1500:]}") from exc
         except OSError as exc:
             raise GoldenError(f"cannot run Godot ({godot}): {exc}") from exc
 
 
 def prepare(runner: Runner, godot: str, project: Path) -> None:
-    """The exact engine CI pins, and an imported project."""
+    """The engine CI pins, and a fresh import, so changed art is never drawn from a
+    stale one."""
+    if sys.platform not in ("win32", "linux"):
+        raise GoldenError(f"Windows and Linux only: on {sys.platform} Godot's user folder cannot be moved to a scratch folder")
     try:
         expected = headless_suite.load_toolchain(project / "toolchain.json")["reported_version"]
     except (OSError, ValueError, KeyError) as exc:
@@ -99,10 +104,17 @@ def prepare(runner: Runner, godot: str, project: Path) -> None:
     reported = (result.stdout + result.stderr).strip()
     if result.returncode != 0 or reported != expected:
         raise GoldenError(f"Godot version mismatch: want exactly {expected!r}, got {reported!r}")
-    if not (project / ".godot").exists():
-        print("land_view_goldens: first run, importing the project")
-        # Like the headless suite: an import can exit 1 and still work.
-        run_godot(runner, godot, ["--headless", "--path", str(project), "--import"], [])
+    # Like the headless suite: an import can exit 1 and still work.
+    run_godot(runner, godot, ["--headless", "--path", str(project), "--import"], [])
+
+
+def shot_names(names: Iterable[Any]) -> list[str]:
+    """Shot names become file names, so they may not reach outside their folder."""
+    checked = sorted(str(name) for name in names)
+    bad = [name for name in checked if not SHOT_NAME.fullmatch(name)]
+    if bad or not checked:
+        raise GoldenError(f"bad shot names: {bad or 'none'}")
+    return checked
 
 
 def capture(runner: Runner, godot: str, project: Path, out: Path, fault: str = "") -> dict[str, Any]:
@@ -111,33 +123,38 @@ def capture(runner: Runner, godot: str, project: Path, out: Path, fault: str = "
     result = run_godot(runner, godot, args, user_args)
     lines = [line for line in result.stdout.splitlines() if line.startswith(RESULT_PREFIX)]
     if result.returncode != 0 or len(lines) != 1:
-        tail = (result.stdout + result.stderr).strip()[-1500:]
-        raise GoldenError(f"the capture failed (exit {result.returncode}):\n{tail}")
+        raise GoldenError(f"the capture failed (exit {result.returncode}):\n{_output(result.stdout, result.stderr).strip()[-1500:]}")
     try:
         data = json.loads(lines[0][len(RESULT_PREFIX) :])
-    except ValueError as exc:
-        raise GoldenError(f"the capture's result is not JSON: {exc}") from exc
-    shots = data.get("shots") if isinstance(data, dict) else None
-    if not isinstance(shots, dict) or not shots or not all((out / f"{name}.png").is_file() for name in shots):
-        raise GoldenError("the capture reported no images, or images it did not write")
-    return data
+        names = shot_names(data["shots"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise GoldenError(f"the capture's result is not one it could give: {exc!r}") from exc
+    if not all((out / f"{name}.png").is_file() for name in names):
+        raise GoldenError("the capture reported images it did not write")
+    if data.get("fault") != fault:
+        raise GoldenError(f"the capture ran with fault {data.get('fault')!r}, not {fault!r}")
+    return dict(data)
 
 
 def differing_pixels(golden: Path, new: Path, channel: int) -> tuple[int, Image.Image]:
-    """How many pixels differ by more than `channel` in R, G or B, and a mask of where."""
+    """How many pixels differ by more than `channel` in R, G, B or A, and a mask of
+    where. Images of different sizes differ everywhere."""
     with Image.open(golden) as golden_file, Image.open(new) as new_file:
-        old, fresh = golden_file.convert("RGB"), new_file.convert("RGB")
+        old, fresh = golden_file.convert("RGBA"), new_file.convert("RGBA")
     if old.size != fresh.size:
-        return fresh.size[0] * fresh.size[1], Image.new("L", fresh.size, 255)
-    red, green, blue = ImageChops.difference(old, fresh).split()
-    worst = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        return max(old.width * old.height, fresh.width * fresh.height), Image.new("L", fresh.size, 255)
+    worst = functools.reduce(ImageChops.lighter, ImageChops.difference(old, fresh).split())
     mask = worst.point([0 if value <= channel else 255 for value in range(256)])
     return mask.histogram()[255], mask
 
 
-def write_sheet(path: Path, title: str, rows: Sequence[tuple[str, Path | None, Path]], channel: int) -> None:
-    """One row per shot: the golden, the new render, and the new one faded with every
-    differing pixel in red."""
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_sheet(path: Path, title: str, rows: Sequence[tuple[str, Path, Path]], channel: int) -> None:
+    """One row per shot: the golden (if any), the new image, and the new one faded
+    with every differing pixel in red. Labels give the start of each sha256."""
     with Image.open(rows[0][2]) as first:
         width, height = first.size
     caption = 22
@@ -148,14 +165,13 @@ def write_sheet(path: Path, title: str, rows: Sequence[tuple[str, Path | None, P
         top = caption + index * (height + caption)
         with Image.open(new) as new_file:
             fresh = new_file.convert("RGB")
-        if golden is not None and golden.is_file():
+        mask = Image.new("L", fresh.size, 0)
+        label = f"{name}: no golden before | new {_sha256(new)[:12]}"
+        if golden.is_file():
             count, mask = differing_pixels(golden, new, channel)
             with Image.open(golden) as golden_file:
                 sheet.paste(golden_file.convert("RGB"), (0, top + caption))
-            label = f"{name}: golden | new | {count} pixels differ"
-        else:
-            mask = Image.new("L", fresh.size, 0)
-            label = f"{name}: no golden before | new"
+            label = f"{name}: golden {_sha256(golden)[:12]} | new {_sha256(new)[:12]} | {count} pixels differ"
         sheet.paste(fresh, (width, top + caption))
         faded = Image.blend(fresh, Image.new("RGB", fresh.size, "white"), 0.6)
         sheet.paste(Image.composite(Image.new("RGB", fresh.size, (255, 0, 0)), faded, mask), (width * 2, top + caption))
@@ -164,142 +180,154 @@ def write_sheet(path: Path, title: str, rows: Sequence[tuple[str, Path | None, P
     sheet.save(path)
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def load_manifest(goldens: Path) -> dict[str, Any]:
     """goldens.json, after checking each golden is the file it blessed."""
     try:
         manifest: dict[str, Any] = json.loads((goldens / MANIFEST).read_text(encoding="utf-8"))
-        shots = {str(name): str(shot["sha256"]) for name, shot in manifest["shots"].items()}
+        digests = {name: str(manifest["shots"][name]["sha256"]) for name in shot_names(manifest["shots"])}
+        # Fail here, not halfway through a check.
         int(manifest["tolerance"]["channel"]), int(manifest["tolerance"]["pixels"])
+        [manifest[key] for key in MACHINE_KEYS]
     except FileNotFoundError as exc:
         raise GoldenError(f"no goldens in {goldens}: bless them first") from exc
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise GoldenError(f"cannot read {MANIFEST}: {exc!r}") from exc
-    for name, digest in shots.items():
+    for name, digest in digests.items():
         path = goldens / f"{name}.png"
         if not path.is_file() or _sha256(path) != digest:
-            raise GoldenError(f"{name}.png is not the golden {MANIFEST} blessed: bless again, with the owner's sign-off")
+            raise GoldenError(f"{name}.png is not the golden {MANIFEST} blessed: bless again, with the owner's sign-off", FAIL_EXIT)
     return manifest
 
 
-def machine_differences(manifest: dict[str, Any], result: dict[str, Any]) -> list[str]:
-    return [f"{key}: goldens {manifest.get(key)!r}, here {result.get(key)!r}" for key in MACHINE_KEYS if manifest.get(key) != result.get(key)]
-
-
-def clean_commit(runner: Runner, repo: Path, goldens: Path) -> str:
-    """HEAD, refusing a checkout with changes outside the goldens: goldens.json must
-    name the commit that rendered them. Line-ending churn from an import is no change."""
+def old_shots(goldens: Path) -> list[str]:
+    """The shots of the goldens a bless replaces. Bless deletes only those files, so
+    it refuses a folder that holds anything else and no goldens.json."""
+    if not goldens.exists():
+        return []
     try:
-        keep_out = [f":(exclude){goldens.resolve().relative_to(repo.resolve()).as_posix()}"]
-    except ValueError:
-        keep_out = []
+        return shot_names(json.loads((goldens / MANIFEST).read_text(encoding="utf-8"))["shots"])
+    except FileNotFoundError:
+        if any(entry.name != ".gdignore" for entry in goldens.iterdir()):
+            raise GoldenError(f"{goldens} holds files but no {MANIFEST}: not a goldens folder") from None
+        return []
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise GoldenError(f"cannot read the old {MANIFEST}: {exc!r}") from exc
+
+
+def committed_head(runner: Runner, project: Path, goldens: Path) -> str:
+    """HEAD of the project's checkout, refusing changes in the project outside the
+    goldens, so goldens.json names the commit that rendered them. A file whose only
+    change is its line endings (Godot's import rewrites some) is no change."""
 
     def git(*args: str) -> subprocess.CompletedProcess[str]:
         try:
-            return runner(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False, timeout=60)
-        except OSError as exc:
+            return runner(["git", "-C", str(project), *args], capture_output=True, text=True, check=False, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as exc:
             raise GoldenError(f"cannot run git: {exc}") from exc
 
+    scope = ["--", "."]
+    if goldens.is_relative_to(project):
+        scope.append(f":(exclude){goldens.relative_to(project).as_posix()}")
     head = git("rev-parse", "HEAD")
-    changed = git("diff", "--name-only", "--ignore-cr-at-eol", "HEAD", "--", ".", *keep_out)
-    new = git("ls-files", "--others", "--exclude-standard", "--", ".", *keep_out)
+    changed = git("diff", "--name-only", "--relative", "HEAD", *scope)
+    new = git("ls-files", "--others", "--exclude-standard", *scope)
     if head.returncode != 0 or changed.returncode != 0 or new.returncode != 0:
-        raise GoldenError("cannot read the git checkout")
-    dirty = (changed.stdout + new.stdout).splitlines()
+        raise GoldenError(f"cannot read the git checkout at {project}")
+    real = [path for path in changed.stdout.splitlines() if git("diff", "--quiet", "--ignore-cr-at-eol", "HEAD", "--", path).returncode != 0]
+    dirty = new.stdout.splitlines() + real
     if dirty:
-        raise GoldenError("commit the code first, so goldens.json names what rendered them; changed: " + ", ".join(dirty[:8]))
+        raise GoldenError("commit the project first, so goldens.json names what rendered them; changed: " + ", ".join(dirty[:8]))
     return head.stdout.strip()
 
 
-def check(*, runner: Runner, godot: str, project: Path, goldens: Path, sheet: Path, fault: str) -> int:
+def check(*, runner: Runner, godot: str, project: Path, goldens: Path, sheet: Path) -> int:
+    sheet.unlink(missing_ok=True)
     manifest = load_manifest(goldens)
     channel, allowed = int(manifest["tolerance"]["channel"]), int(manifest["tolerance"]["pixels"])
     prepare(runner, godot, project)
     with tempfile.TemporaryDirectory(prefix="land_view_check_", ignore_cleanup_errors=True) as tmp:
-        out = Path(tmp)
-        result = capture(runner, godot, project, out, fault)
-        mismatch = machine_differences(manifest, result)
+        clean, drifted = Path(tmp) / "clean", Path(tmp) / "drifted"
+        result = capture(runner, godot, project, clean)
+        mismatch = [f"{key}: goldens {manifest[key]!r}, here {result.get(key)!r}" for key in MACHINE_KEYS if manifest[key] != result.get(key)]
         if mismatch:
             raise GoldenError("not comparable on this machine:\n  " + "\n  ".join(mismatch), NOT_COMPARABLE_EXIT)
+        capture(runner, godot, project, drifted, FAULT)
         failures: list[str] = []
-        rows: list[tuple[str, Path | None, Path]] = []
+        rows: list[tuple[str, Path, Path]] = []
         for name in sorted(set(manifest["shots"]) | set(result["shots"])):
             if name not in result["shots"] or name not in manifest["shots"]:
                 failures.append(f"{name}: in the {'goldens' if name in manifest['shots'] else 'capture'} only")
                 continue
-            count, _mask = differing_pixels(goldens / f"{name}.png", out / f"{name}.png", channel)
-            print(f"land_view_goldens[{name}]: {count} pixels differ (allowed {allowed})")
+            count = differing_pixels(goldens / f"{name}.png", clean / f"{name}.png", channel)[0]
+            drift = differing_pixels(goldens / f"{name}.png", drifted / f"{name}.png", channel)[0]
+            print(f"land_view_goldens[{name}]: {count} pixels differ (allowed {allowed}); the 1 px drift changes {drift}")
             if count > allowed:
                 failures.append(f"{name}: {count} pixels differ")
-                rows.append((name, goldens / f"{name}.png", out / f"{name}.png"))
+                rows.append((name, goldens / f"{name}.png", clean / f"{name}.png"))
+            if drift <= allowed:
+                failures.append(f"{name}: the compare misses the card moved 1 px ({drift} pixels change, {allowed} allowed)")
+            shot, golden = result["shots"][name], manifest["shots"][name]
+            for key in ("raining", "card_feet"):
+                if shot.get(key) != golden.get(key):
+                    failures.append(f"{name}: {key} is {shot.get(key)!r}, the golden's {golden.get(key)!r}")
         if rows:
-            write_sheet(sheet, f"check{' --fault ' + fault if fault else ''}: golden | new | differing pixels in red", rows, channel)
+            write_sheet(sheet, "check: golden | new | differing pixels in red", rows, channel)
     if failures:
         print("land_view_goldens: FAIL\n  " + "\n  ".join(failures), file=sys.stderr)
         if rows:
             print(f"land_view_goldens: diff sheet {sheet}", file=sys.stderr)
-        return 1
-    print(f"land_view_goldens: PASS ({len(manifest['shots'])} shots)")
+        return FAIL_EXIT
+    print(f"land_view_goldens: PASS ({len(manifest['shots'])} shots, and the 1 px drift caught in each)")
     return 0
 
 
-def bless(
-    *,
-    runner: Runner,
-    godot: str,
-    project: Path,
-    goldens: Path,
-    sheet: Path,
-    approved_by: str,
-    reason: str,
-    channel: int,
-    pixels: int,
-) -> int:
-    commit = clean_commit(runner, REPO_ROOT, goldens)
+def bless(*, runner: Runner, godot: str, project: Path, goldens: Path, sheet: Path, reason: str, channel: int, pixels: int) -> int:
+    sheet.unlink(missing_ok=True)
+    if project.is_relative_to(goldens):
+        raise GoldenError(f"--goldens must be a folder of its own, not one holding the project: {goldens}")
+    replaced = old_shots(goldens)
+    commit = committed_head(runner, project, goldens)
     prepare(runner, godot, project)
     with tempfile.TemporaryDirectory(prefix="land_view_bless_", ignore_cleanup_errors=True) as tmp:
         first, second, drifted = (Path(tmp) / name for name in ("first", "second", "drifted"))
         result = capture(runner, godot, project, first)
         capture(runner, godot, project, second)
         capture(runner, godot, project, drifted, FAULT)
-        names = sorted(result["shots"])
+        names = shot_names(result["shots"])
         unstable = [name for name in names if differing_pixels(first / f"{name}.png", second / f"{name}.png", channel)[0] > pixels]
         if unstable:
-            raise GoldenError(f"two renders differ beyond the tolerance in {unstable}: these goldens would not reproduce")
+            raise GoldenError(f"two renders differ beyond the tolerance in {unstable}: these goldens would not reproduce", FAIL_EXIT)
         caught = {name: differing_pixels(first / f"{name}.png", drifted / f"{name}.png", channel)[0] for name in names}
         missed = [name for name in names if caught[name] <= pixels]
         if missed:
-            raise GoldenError(f"the tolerance lets a 1 px drift of the card pass in {missed}: tighten it")
+            raise GoldenError(f"the tolerance lets the card move 1 px unseen in {missed}: tighten it", FAIL_EXIT)
+        if committed_head(runner, project, goldens) != commit:
+            raise GoldenError("the checkout changed while blessing: bless again")
         rows = [(name, goldens / f"{name}.png", first / f"{name}.png") for name in names]
         write_sheet(sheet, f"bless: old golden | new golden | differing pixels in red ({reason})", rows, channel)
         goldens.mkdir(parents=True, exist_ok=True)
         (goldens / ".gdignore").touch()
-        for stale in goldens.glob("*.png"):
-            if stale.stem not in result["shots"]:
-                stale.unlink()
+        for name in set(replaced) - set(names):
+            (goldens / f"{name}.png").unlink(missing_ok=True)
         for name in names:
             shutil.copyfile(first / f"{name}.png", goldens / f"{name}.png")
     manifest = {
-        "approved_by": approved_by,
         "reason": reason,
         "blessed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "commit": commit,
         **{key: result[key] for key in MACHINE_KEYS},
         "tolerance": {"channel": channel, "pixels": pixels},
-        # Pixels a 1 px drift of the card changed, per shot: the compare's catch.
+        # Pixels the card moved 1 px changed, per shot: what the compare catches.
         "drift_caught": caught,
         "shots": {name: {**result["shots"][name], "sha256": _sha256(goldens / f"{name}.png")} for name in names},
     }
     (goldens / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"land_view_goldens: blessed {len(names)} goldens at {commit[:12]}; drift caught {caught}")
-    print(f"land_view_goldens: sheet for the owner's sign-off: {sheet}")
+    print(f"land_view_goldens: blessed {len(names)} goldens at {commit[:12]}; the 1 px drift changes {caught}")
+    print(f"land_view_goldens: the owner signs off on this sheet before the goldens are committed: {sheet}")
     return 0
 
 
-def _text(value: str) -> str:
+def _reason(value: str) -> str:
     if not value.strip():
         raise argparse.ArgumentTypeError("must not be empty")
     return value.strip()
@@ -321,11 +349,9 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run, lock_pa
         command.add_argument("--project", type=Path, default=PROJECT_DEFAULT)
         command.add_argument("--goldens", type=Path, default=GOLDENS_DEFAULT)
         command.add_argument("--sheet", type=Path, default=Path(tempfile.gettempdir()) / f"land_view_{name}_sheet.png")
-    commands.choices["check"].add_argument("--fault", choices=[FAULT], default="", help="move the card a pixel: the check must fail")
     blessing = commands.choices["bless"]
-    blessing.add_argument("--approved-by", type=_text, required=True, help="who signed off on the sheet (the owner)")
-    blessing.add_argument("--reason", type=_text, required=True, help="why the view's pixels changed")
-    blessing.add_argument("--channel", type=_count, default=0, help="how far R, G or B may differ and still match")
+    blessing.add_argument("--reason", type=_reason, required=True, help="why the view's pixels changed")
+    blessing.add_argument("--channel", type=_count, default=0, help="how far R, G, B or A may differ and still match")
     blessing.add_argument("--pixels", type=_count, default=0, help="how many pixels a shot may have that differ")
     args = parser.parse_args(argv)
     lock = lock_path if lock_path is not None else headless_suite.default_machine_lock_path()
@@ -336,14 +362,13 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run, lock_pa
         project, goldens = args.project.resolve(), args.goldens.resolve()
         try:
             if args.command == "check":
-                return check(runner=runner, godot=args.godot, project=project, goldens=goldens, sheet=args.sheet, fault=args.fault)
+                return check(runner=runner, godot=args.godot, project=project, goldens=goldens, sheet=args.sheet)
             return bless(
                 runner=runner,
                 godot=args.godot,
                 project=project,
                 goldens=goldens,
                 sheet=args.sheet,
-                approved_by=args.approved_by,
                 reason=args.reason,
                 channel=args.channel,
                 pixels=args.pixels,
@@ -351,6 +376,9 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run, lock_pa
         except GoldenError as exc:
             print(f"land_view_goldens: {exc}", file=sys.stderr)
             return exc.code
+        except OSError as exc:
+            print(f"land_view_goldens: {exc}", file=sys.stderr)
+            return NO_VERDICT_EXIT
 
 
 if __name__ == "__main__":

@@ -117,11 +117,18 @@ func _ready() -> void:
 
 
 func _starts_without_saves() -> bool:
-    if OS.get_cmdline_user_args().has(NO_SAVE_ARG):
+    return _starts_without_saves_args(OS.get_cmdline_args(), OS.get_cmdline_user_args())
+
+
+# Pure, so tests can call it.
+func _starts_without_saves_args(engine_args: PackedStringArray, user_args: PackedStringArray) -> bool:
+    if user_args.has(NO_SAVE_ARG):
         return true
-    # Opening either simulation scene directly must protect saves just as early.
-    for arg in OS.get_cmdline_args():
-        if arg.replace("\\", "/").get_file() in ["SimulateDays.tscn", "LifeSimTest.tscn"]:
+    # Opening either simulation scene, or running the land view capture, directly
+    # must protect saves just as early.
+    for arg in engine_args:
+        var path := arg.replace("\\", "/")
+        if path.get_file() in ["SimulateDays.tscn", "LifeSimTest.tscn"] or path.ends_with("tools/land_view/capture.gd"):
             return true
     return false
 
