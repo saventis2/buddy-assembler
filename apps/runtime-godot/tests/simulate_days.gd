@@ -1,8 +1,9 @@
 extends Node
 
 # Command-line fast-forward: lives a new buddy through N days and prints the
-# report. Usage (after --): --days=N --seed=N --journal=all|firsts|none --world=town|land --out=<path>
-# See tools/simulate_days.py for the launcher.
+# report. Usage (after --): --no-save --days=N --seed=N --journal=all|firsts|none --world=town|land --out=<path>
+# --no-save is required: it makes the app start without opening the save files
+# (see AppState.NO_SAVE_ARG). tools/simulate_days.py, the launcher, passes it.
 
 const LifeSim = preload("res://tests/life_sim.gd")
 
@@ -19,7 +20,7 @@ func _ready() -> void:
 	var days := DEFAULT_DAYS
 	var seed_value := 1
 	var journal := "firsts"
-	var world := "town"
+	var world := "land"
 	var out_path := ""
 	for arg in OS.get_cmdline_user_args():
 		var text := str(arg)
