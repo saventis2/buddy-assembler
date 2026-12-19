@@ -627,7 +627,8 @@ func _seed_from_mind(memory: Dictionary, mind_variant: Variant, land: Dictionary
 
 # --- Forgetting --------------------------------------------------------------
 
-func forget(profile: Dictionary, id: int) -> Dictionary:
+# With `now`, forgetting also records when (memory["forgot_t"], see forgot_at).
+func forget(profile: Dictionary, id: int, now: int = 0) -> Dictionary:
 	var out: Dictionary = ensure_profile(profile)
 	var memory: Dictionary = out["memory"]
 	var found := false
@@ -652,10 +653,12 @@ func forget(profile: Dictionary, id: int) -> Dictionary:
 			continue
 		episodes.append(episode)
 	memory["episodes"] = episodes
+	if found and now > 0:
+		memory["forgot_t"] = now
 	return {"profile": out, "ok": found}
 
 
-func forget_all(profile: Dictionary) -> Dictionary:
+func forget_all(profile: Dictionary, now: int = 0) -> Dictionary:
 	var out: Dictionary = ensure_profile(profile)
 	var memory: Dictionary = out["memory"]
 	var edges: Array = []
@@ -666,7 +669,19 @@ func forget_all(profile: Dictionary) -> Dictionary:
 	memory["edges"] = edges
 	memory["episodes"] = []
 	memory["turns"] = []
+	if now > 0:
+		memory["forgot_t"] = now
 	return out
+
+
+# When memories were last forgotten (0: never). What came before then must not
+# bring them back: letter_writer.gd takes nothing into memory from your letters
+# sent by then, and drops an answer it asked for by then.
+static func forgot_at(profile: Dictionary) -> int:
+	var memory_variant = profile.get("memory", null)
+	if typeof(memory_variant) != TYPE_DICTIONARY:
+		return 0
+	return int((memory_variant as Dictionary).get("forgot_t", 0))
 
 
 # --- Reading memories --------------------------------------------------------
@@ -1026,6 +1041,13 @@ static func looks_sensitive(text: String) -> bool:
 
 
 func _blocked(text: String) -> bool:
+	return looks_like_orders(text)
+
+
+# Whether text reads like an order to the buddy (an instruction, "ignore your
+# rules", "pretend"). Static, so the letter writer can ask without a memory
+# service; the same rules as _blocked.
+static func looks_like_orders(text: String) -> bool:
 	var lowered: String = text.to_lower()
 	for phrase in BLOCKED_PHRASES:
 		if lowered.contains(phrase):
@@ -1052,6 +1074,12 @@ func _recency(t: int, now_unix: int) -> float:
 
 
 func _when(t: int, now_unix: int) -> String:
+	return when_phrase(t, now_unix)
+
+
+# "earlier today", "yesterday", "3 days ago". Static, so the mailbox can use the
+# same wording (letter_service.gd).
+static func when_phrase(t: int, now_unix: int) -> String:
 	var hours: float = (now_unix - t) / 3600.0
 	if hours < 24.0:
 		return "earlier today"
