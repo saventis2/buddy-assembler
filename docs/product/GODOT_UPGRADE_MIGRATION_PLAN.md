@@ -1,11 +1,49 @@
 # Godot Upgrade Migration Plan (4.2.2 → current stable)
 
-Status: **PLAN ONLY — no code changes.** Backlog item **87**
+Status: **PR A in progress (2026-11-30), branch `feat/godot-4.6.3`.**
+The owner chose 4.6.3 on 2026-11-29, after a re-check under §3: 4.7.2 was
+out, but 4.6.3 matches the 4.6.2 launcher and this plan's audit. The
+upgrade lands before the land view stack's goldens (council Q8).
+
+How PR A differs from this plan, and why:
+- **Downloads are hash-checked.** Each Godot archive CI fetches is checked
+  against a pinned SHA256 before it is unpacked, in a fresh folder; only a
+  real cache hit skips a download. `validate_ci_contract.py` pins the three
+  install steps whole, and the full-file digest covers what other steps do.
+- **`.uid` files are committed (§5.1).** Main had begun ignoring `*.uid`
+  (#92), which suited a 4.2.2 project opened by a 4.6.2 launcher. That rule
+  is gone.
+- **Scenes are re-saved, importer output is not (§5.2).**
+  - The 24 `.tscn` files were re-saved through 4.6.3's `ResourceSaver`, from a
+    script: `load_steps` dropped, nothing else. The editor's own save also
+    writes `uid=` into scene headers, so a scene's first editor save still
+    adds that.
+  - One greeting string keeps its `\n` escape, so a CRLF checkout can't put a
+    `\r` into it.
+  - The 26 importer-generated `.tres` files under `content/imported/` were
+    left alone. Godot's saver drops their default-valued properties and sorts
+    their dictionaries, which would fight every re-import.
+- **`export_presets.cfg` is not regenerated (§5.4).**
+  - No editor dialog is available here, so one option was changed by hand:
+    `script_export_mode=0`.
+  - The file had asked for compressed binary tokens (2) since a311417. 4.2.2
+    couldn't honour that and shipped plain `.gd`; 4.6.3 would honour it.
+  - The owner chose plain text for now (2026-12-14), so what ships stays as it
+    was. Compiled tokens can come later, as their own PR.
+- **The PCK checker reads format 3 (§6).** Godot 4.4 and later write PCK
+  format 3: the directory at the end, paths without `res://`.
+  `release_artifact_checks.py` reads both formats, and refuses a PCK from any
+  engine but the pinned major.minor.
+- **Manual gates (§6).** The RC suite, the Plan 5 checklist and the overlay
+  checks need the owner on real hardware, against CI's exported artifact.
+- **No v0.1 tag existed to anchor a rollback (§7).** The anchor is main
+  `6d4731b`, the last 4.2.2 commit.
+
+Original status: plan only, backlog item **87**
 (`docs/product/IMPROVEMENT_BACKLOG_TOP_100.md`), gated as "explicit
 migration planning, not incidental work" per
 `docs/product/IMPROVEMENT_BACKLOG_BUILD_SEQUENCE.md` (Wave 4).
-Researched: 2026-07-13. Maintainer review and sign-off required before
-any upgrade PR is opened.
+Researched: 2026-07-13.
 
 ---
 
@@ -254,7 +292,8 @@ unaffected — noted for completeness.
    new option keys introduced since 4.2 (D3D12/Agility SDK, ANGLE,
    codesign additions). Diff-review the regenerated file; the preset
    name **"Windows Desktop" must not change** — CI's export step
-   hard-codes it (`runtime-smoke.yml:267`).
+   hard-codes it (the `--export-release "Windows Desktop"` step in
+   `runtime-smoke.yml`).
 5. **CI env bump:** `GODOT_VERSION: "4.6.3"`,
    `GODOT_RELEASE: "4.6.3-stable"` in
    `.github/workflows/runtime-smoke.yml` (the only workflow that pins
@@ -277,7 +316,7 @@ unaffected — noted for completeness.
 | Surface | Where | Re-run? | Needs modification first? |
 |---|---|---|---|
 | Headless test suite (10 scenes) | CI `parse-and-smoke` job; locally `run_headless_checks.ps1` | Yes — free, runs on every PR commit | No |
-| Windows export | CI `windows-export` job | Yes — verify `BuddyRuntime.exe` produced and launches | No (watch preset name) |
+| Windows export | CI `windows-export` job | Yes — verify `BuddyRuntime.exe` produced and launches | **Yes** — the PCK checker must read format 3, and `script_export_mode` must be set on purpose (see the status note); watch the preset name |
 | RC scenario suite (9 scenarios) | `docs/product/RC_SCENARIO_SUITE.md`, exported build | **Yes, full pass** — engine swap invalidates all prior results. Most sensitive: 1 (first run), 2 (restart/window restore), 3 (drag), 9 (exported launch) | No; record engine version in the results log note line |
 | Plan 5 manual checklist | `run_plan5_gate.ps1` / `SCENARIO_CHECKLIST.md` | **Yes** — it's the only gate that observes transparency/always-on-top/popouts on a live desktop | No |
 | Perf burn-in | `PERF_BASELINE.md` recipe, `run_burn_in.ps1` (600 s short; 10 800 s release gate) | **Yes** — engine internals changed; treat the result as a **new baseline row**, not a pass/fail against 4.2.2 numbers. The mem-drift red flag (>~5 MB / 10 min) still applies as-is | Add a new baseline table row labeled with the engine version |
@@ -289,20 +328,24 @@ acceptance test for this upgrade.
 
 ## 7. Rollback plan
 
-Godot version is referenced in exactly three tracked files, all
-changed by the same upgrade PR:
+PR A changed more than the pin, and a revert takes all of it back:
 
-- `apps/runtime-godot/project.godot` (`config/features` — advisory tag)
-- `.github/workflows/runtime-smoke.yml` (`GODOT_VERSION` +
-  `GODOT_RELEASE` — the operative CI pin)
-- `apps/runtime-godot/export_presets.cfg` (no literal version, but
-  format/options are version-coupled)
+- `apps/runtime-godot/toolchain.json`, `apps/runtime-godot/project.godot`
+  (`config/features`) and `.github/workflows/runtime-smoke.yml` (the pins and
+  the download hash checks)
+- `packages/content-validator/validate_ci_contract.py` (the digest, the pinned
+  install steps, the features check) and `release_artifact_checks.py` (PCK
+  format 3)
+- `apps/runtime-godot/export_presets.cfg` (`script_export_mode`)
+- the `.uid` sidecars (4.2.2 neither needs nor understands them), the `.tscn`
+  re-saves, the burn-in test's fake version, and the docs
 
-**Rollback = `git revert` of the upgrade PR's commit(s).** That
-restores all three files plus the `.tscn` re-saves and deletes the
-`.uid` sidecars (4.2.2 neither needs nor understands them). CI caches
-are keyed on `GODOT_RELEASE`, so the old 4.2.2 cache entries are still
-valid after revert — no cache surgery.
+**Rollback = `git revert` of the upgrade PR's merge commit.** Notes on that:
+- It touches gate files, so only the owner can land it, as with PR A.
+- It also removes the download hash checks, so 4.2.2 downloads go unverified
+  again unless 4.2.2 pins are added.
+- CI caches are keyed on `GODOT_RELEASE`. 4.2.2 entries survive only until
+  GitHub evicts them after 7 days unused; after that CI downloads 4.2.2 afresh.
 
 Caveats and mitigations:
 

@@ -4,7 +4,7 @@ param(
 )
 
 if ($RemainingArgs -contains "--version") {
-    Write-Output "4.2.2.stable.official.15073afe3"
+    Write-Output "4.6.3.stable.official.7d41c59c4"
     exit 0
 }
 
