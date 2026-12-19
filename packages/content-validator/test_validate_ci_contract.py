@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Callable
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).with_name("validate_ci_contract.py")
@@ -154,6 +156,303 @@ class CiContractDriftTests(unittest.TestCase):
                 self.assertEqual(
                     validate_ci_contract._normalized_text_sha256(text), expected
                 )
+
+    _CANCEL_RULE = "must cancel only superseded pull request runs, never main"
+    _GROUP = (
+        "  group: ${{ github.workflow }}-"
+        "${{ github.event.pull_request.number || github.run_id }}"
+    )
+    _CANCEL = "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+
+    def _set_case_timeout(self, root: Path, case_id: str, seconds: int) -> None:
+        path = root / "apps/runtime-godot/tests/required_headless_scenes.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        matches = [row for row in data["tests"] if row["id"] == case_id]
+        self.assertEqual(len(matches), 1)
+        matches[0]["timeout_seconds"] = seconds
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_case_limit_must_be_on_the_protected_allow_list(self) -> None:
+        errors = self._errors_after(lambda root: self._set_case_timeout(root, "save-store", 120))
+        self.assertTrue(
+            any("beyond the protected per-case allow-list" in error for error in errors), errors
+        )
+
+    _SAVE_STORE_LIMIT = {"save-store": ("res://tests/SaveStoreTest.tscn", (), 120)}
+
+    def test_allow_listed_case_limit_passes_but_not_a_larger_one(self) -> None:
+        with mock.patch.dict(
+            validate_ci_contract._CASE_TIMEOUT_SECONDS_ALLOWED, self._SAVE_STORE_LIMIT
+        ):
+            allowed = self._errors_after(lambda root: self._set_case_timeout(root, "save-store", 120))
+            larger = self._errors_after(lambda root: self._set_case_timeout(root, "save-store", 121))
+        self.assertEqual(allowed, [])
+        self.assertTrue(
+            any("beyond the protected per-case allow-list" in error for error in larger), larger
+        )
+
+    def test_allow_listed_limit_cannot_move_to_another_scene(self) -> None:
+        # Swapping scenes between ids would hand save-store's limit to the
+        # mind-service scene while every scene stays in the contract.
+        def mutate(root: Path) -> None:
+            self._set_case_timeout(root, "save-store", 120)
+            path = root / "apps/runtime-godot/tests/required_headless_scenes.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            rows = {row["id"]: row for row in data["tests"]}
+            rows["save-store"]["scene"], rows["mind-service"]["scene"] = (
+                rows["mind-service"]["scene"],
+                rows["save-store"]["scene"],
+            )
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+        with mock.patch.dict(
+            validate_ci_contract._CASE_TIMEOUT_SECONDS_ALLOWED, self._SAVE_STORE_LIMIT
+        ):
+            errors = self._errors_after(mutate)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("beyond the protected per-case allow-list", errors[0])
+
+    def test_local_runner_cannot_raise_or_add_a_timeout(self) -> None:
+        path = "apps/runtime-godot/tests/run_headless_checks.ps1"
+        for raised in ("--timeout 300", "--timeout 90 `\n    --timeout 600"):
+            with self.subTest(raised=raised):
+
+                def mutate(root: Path, raised: str = raised) -> None:
+                    self._replace(root / path, "--timeout 90", raised)
+
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    "local headless script does not actively execute the shared headless contract",
+                    errors,
+                )
+
+    def test_local_runner_command_cannot_be_continued_into(self) -> None:
+        def mutate(root: Path) -> None:
+            path = root / "apps/runtime-godot/tests/run_headless_checks.ps1"
+            self._replace(path, "& $Python $runner `", 'Write-Host "skip" `\n& $Python $runner `')
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            "local headless script does not actively execute the shared headless contract", errors
+        )
+
+    def test_concurrency_can_never_cancel_a_run_on_main(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / ".github/workflows/runtime-smoke.yml",
+                self._CANCEL,
+                "  cancel-in-progress: true",
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"runtime workflow {self._CANCEL_RULE}", errors)
+
+    def test_concurrency_group_keeps_each_main_run_apart(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / ".github/workflows/python-lint.yml",
+                self._GROUP,
+                "  group: ${{ github.workflow }}-${{ github.ref }}",
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"python workflow {self._CANCEL_RULE}", errors)
+
+    def test_every_gate_workflow_needs_the_concurrency_block(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / ".github/workflows/content-validator.yml",
+                f"concurrency:\n{self._GROUP}\n{self._CANCEL}\n",
+                "",
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"content workflow {self._CANCEL_RULE}", errors)
+        self.assertIn("content workflow has non-canonical top-level contract metadata", errors)
+
+    def test_concurrency_block_cannot_gain_keys(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / ".github/workflows/runtime-smoke.yml",
+                f"{self._CANCEL}\n",
+                f"{self._CANCEL}\n  queue: max\n",
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"runtime workflow {self._CANCEL_RULE}", errors)
+
+    _HASH_RULE = "runtime workflow does not check a Godot download against"
+    _RUNTIME = ".github/workflows/runtime-smoke.yml"
+    _LINUX_CHECK = (
+        'echo "${GODOT_LINUX_ZIP_SHA256}  ${unpack}/godot.zip" | sha256sum --check --strict -'
+    )
+    _TRIPWIRE_LAST_LINE = (
+        'echo "Repository is public: standard-runner Actions minutes are unbilled (council Q2)."'
+    )
+
+    def _after_tripwire(self, root: Path, line: str) -> None:
+        """Add a line to the Linux job's first run step, before Godot is installed."""
+        self._replace(
+            root / self._RUNTIME,
+            self._TRIPWIRE_LAST_LINE,
+            f"{self._TRIPWIRE_LAST_LINE}\n          {line}",
+        )
+
+    def test_godot_pin_cannot_be_overridden_or_twinned(self) -> None:
+        zeros = "0" * 64
+        cases = {
+            "an earlier step overrides it": (
+                "GODOT_LINUX_ZIP_SHA256",
+                lambda root: self._after_tripwire(
+                    root, f'echo "GODOT_LINUX_ZIP_SHA256={zeros}" >> "$GITHUB_ENV"'
+                ),
+            ),
+            "a twin in another case": (
+                "GODOT_TEMPLATES_SHA256",
+                lambda root: self._replace(
+                    root / self._RUNTIME,
+                    '  GODOT_TEMPLATES_SHA256: "',
+                    f'  godot_templates_sha256: "{zeros}"\n  GODOT_TEMPLATES_SHA256: "',
+                ),
+            ),
+        }
+        for label, (pin, mutate) in cases.items():
+            with self.subTest(case=label):
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    f"runtime workflow names {pin} outside its pin and its install step",
+                    errors,
+                )
+
+    def test_runner_environment_writes_must_be_known(self) -> None:
+        stand_in = 'echo "${RUNNER_TEMP}/stand-ins" >> "$GITHUB_PATH"'
+        errors = self._errors_after(lambda root: self._after_tripwire(root, stand_in))
+        self.assertIn(
+            "runtime workflow writes a runner environment file outside the known lines: "
+            + stand_in,
+            errors,
+        )
+
+    def test_project_features_may_carry_the_renderer_tag(self) -> None:
+        errors = self._errors_after(
+            lambda root: self._replace(
+                root / "apps/runtime-godot/project.godot",
+                'config/features=PackedStringArray("4.6")',
+                'config/features=PackedStringArray("4.6", "GL Compatibility")',
+            )
+        )
+        self.assertEqual(errors, [])
+
+    def test_project_features_must_lead_with_the_pinned_version(self) -> None:
+        for features in (
+            '"4.5"',
+            '"GL Compatibility", "4.6"',
+            '"4.6", "Forward Plus"',
+            '"4.6", "GL Compatibility", "C#"',
+        ):
+            with self.subTest(features=features):
+
+                def mutate(root: Path, features: str = features) -> None:
+                    self._replace(
+                        root / "apps/runtime-godot/project.godot",
+                        'config/features=PackedStringArray("4.6")',
+                        f"config/features=PackedStringArray({features})",
+                    )
+
+                errors = self._errors_after(mutate)
+                self.assertIn("project.godot feature version differs from toolchain.json", errors)
+
+    def test_godot_download_without_its_hash_check_fails(self) -> None:
+        def mutate(root: Path) -> None:
+            self._replace(
+                root / self._RUNTIME,
+                self._LINUX_CHECK,
+                'echo "checked later"',
+            )
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            f"{self._HASH_RULE} GODOT_LINUX_ZIP_SHA256 before unpacking it", errors
+        )
+
+    def test_godot_hash_check_must_come_before_unpacking(self) -> None:
+        unpack = "Expand-Archive -Path godot.zip -DestinationPath godot-bin"
+        digest = "$actual = (Get-FileHash -Algorithm SHA256 godot.zip).Hash.ToLower()"
+
+        def mutate(root: Path) -> None:
+            path = root / self._RUNTIME
+            self._replace(path, unpack, 'Write-Host "unpacked above"')
+            self._replace(path, digest, f"{unpack}\n            {digest}")
+
+        errors = self._errors_after(mutate)
+        self.assertIn(
+            f"{self._HASH_RULE} GODOT_WINDOWS_ZIP_SHA256 before unpacking it", errors
+        )
+
+    def test_godot_hash_pin_must_be_a_sha256(self) -> None:
+        def mutate(root: Path) -> None:
+            path = root / self._RUNTIME
+            text = path.read_text(encoding="utf-8")
+            unpinned, count = re.subn(
+                r'(GODOT_TEMPLATES_SHA256: ")[0-9a-f]{64}(")', r"\1to-be-pinned\2", text
+            )
+            self.assertEqual(count, 1)
+            path.write_text(unpinned, encoding="utf-8")
+
+        errors = self._errors_after(mutate)
+        self.assertIn(f"{self._HASH_RULE} GODOT_TEMPLATES_SHA256 before unpacking it", errors)
+
+    def test_godot_hash_check_cannot_be_dodged(self) -> None:
+        # Each dodge keeps the check's lines somewhere while the real download
+        # goes unchecked; the pinned install step must catch every one.
+        check = self._LINUX_CHECK
+        step = "      - name: Install Godot ${{ env.GODOT_VERSION }} (headless Linux)\n"
+        decoy = (
+            "  decoy:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - name: Decoy\n        run: |\n          {check}\n"
+            "          unzip -q godot.zip\n\n  windows-export:\n"
+        )
+        dodges: dict[str, tuple[tuple[str, str], ...]] = {
+            "a decoy step carries the check": (
+                (f"            {check}\n", ""),
+                ("  windows-export:\n", decoy),
+            ),
+            "errexit switched off": ((f"            {check}\n", f"            set +e\n            {check}\n"),),
+            "check never runs": (
+                (f"            {check}\n", f"            if false; then\n            {check}\n            fi\n"),
+            ),
+            "block folded": ((f"{step}        run: |\n", f"{step}        run: >\n"),),
+            "step skipped": ((step, f"{step}        if: false\n"),),
+            "failure tolerated": ((step, f"{step}        continue-on-error: true\n"),),
+        }
+        for label, replacements in dodges.items():
+            with self.subTest(dodge=label):
+
+                def mutate(
+                    root: Path, replacements: tuple[tuple[str, str], ...] = replacements
+                ) -> None:
+                    for old, new in replacements:
+                        self._replace(root / self._RUNTIME, old, new)
+
+                errors = self._errors_after(mutate)
+                self.assertIn(
+                    f"{self._HASH_RULE} GODOT_LINUX_ZIP_SHA256 before unpacking it", errors
+                )
+
+    def test_concurrency_block_cannot_gain_keys_past_a_gap(self) -> None:
+        # YAML keeps the mapping open across blank and comment lines.
+        for gap in ("\n", "\n# a note\n", "\n    # an indented note\n\n"):
+            with self.subTest(gap=gap):
+
+                def mutate(root: Path, gap: str = gap) -> None:
+                    self._replace(
+                        root / ".github/workflows/runtime-smoke.yml",
+                        f"{self._CANCEL}\n",
+                        f"{self._CANCEL}\n{gap}  cancel-in-progress: true\n",
+                    )
+
+                errors = self._errors_after(mutate)
+                self.assertIn(f"runtime workflow {self._CANCEL_RULE}", errors)
 
     def test_content_validator_step_condition_cannot_bypass_contract_validation(self) -> None:
         def mutate(root: Path) -> None:
