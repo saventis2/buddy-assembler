@@ -216,6 +216,14 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertFalse((self.goldens / "dusk.png").exists())
         self.assertTrue((self.goldens / "holiday.png").is_file())
 
+    def test_the_goldens_follow_the_project(self) -> None:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            argv = ["bless", "--reason", "r", "--godot", "godot", "--project", str(self.project), "--sheet", str(self.sheet)]
+            code = goldens_tool.main(argv, runner=FakeGodot(), lock_path=self.lock)
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertTrue((self.project / GOLDENS / "goldens.json").is_file())
+
     def test_bless_refuses_a_folder_holding_the_project(self) -> None:
         code, _out, err = self.bless(FakeGodot(), goldens=self.root)
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)

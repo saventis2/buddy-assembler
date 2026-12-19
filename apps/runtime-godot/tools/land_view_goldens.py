@@ -40,7 +40,8 @@ sys.path.insert(0, str(REPO_ROOT / "packages" / "content-validator"))
 import headless_suite  # noqa: E402
 
 CAPTURE_SCRIPT = "res://tools/land_view/capture.gd"
-GOLDENS_DEFAULT = PROJECT_DEFAULT / "tools" / "land_view" / "goldens"
+# Inside the project being rendered, unless --goldens says otherwise.
+GOLDENS_IN_PROJECT = Path("tools") / "land_view" / "goldens"
 MANIFEST = "goldens.json"
 RESULT_PREFIX = "land_view_capture: RESULT "
 NO_SAVE_ARG = "--no-save"
@@ -347,7 +348,7 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run, lock_pa
         command = commands.add_parser(name)
         command.add_argument("--godot", required=True)
         command.add_argument("--project", type=Path, default=PROJECT_DEFAULT)
-        command.add_argument("--goldens", type=Path, default=GOLDENS_DEFAULT)
+        command.add_argument("--goldens", type=Path, help="default: <project>/tools/land_view/goldens")
         command.add_argument("--sheet", type=Path, default=Path(tempfile.gettempdir()) / f"land_view_{name}_sheet.png")
     blessing = commands.choices["bless"]
     blessing.add_argument("--reason", type=_reason, required=True, help="why the view's pixels changed")
@@ -359,7 +360,8 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run, lock_pa
         if not held:
             print(f"land_view_goldens: blocked: another Godot suite or capture holds the machine lock ({lock}); run one at a time", file=sys.stderr)
             return headless_suite.LOCK_BLOCKED_EXIT
-        project, goldens = args.project.resolve(), args.goldens.resolve()
+        project = args.project.resolve()
+        goldens = (args.goldens or project / GOLDENS_IN_PROJECT).resolve()
         try:
             if args.command == "check":
                 return check(runner=runner, godot=args.godot, project=project, goldens=goldens, sheet=args.sheet)
