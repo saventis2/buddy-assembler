@@ -41,8 +41,10 @@ docs/product/WZ_INGEST_LAST_RUN.json
 apps/runtime-godot/.godot/
 build/
 
-# Godot import metadata (not tracked in this repo; regenerated on import)
-*.uid
+# Godot import metadata (not tracked in this repo; regenerated on import).
+# Script .uid files are tracked, not ignored: since Godot 4.4, scenes refer to
+# scripts by these ids, and an ignored one breaks those references in every
+# fresh clone.
 *.import
 
 # Godot auto-imports item_bindings*.csv as translations; generated, not source

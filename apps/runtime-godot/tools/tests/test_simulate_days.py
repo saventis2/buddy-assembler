@@ -135,7 +135,9 @@ class SimulateDaysTests(unittest.TestCase):
             fresh = FakeGodot()
             code, _out, _err = run(fresh, make_project(Path(tmp), imported=False))
             self.assertEqual(code, 0)
-            self.assertEqual(sum("--import" in call for call in fresh.calls), 1)
+            imports = [call for call in fresh.calls if "--import" in call]
+            self.assertEqual(len(imports), 1)
+            self.assertEqual(imports[0][-2:], ["--", sim.NO_SAVE_ARG])
         with tempfile.TemporaryDirectory() as tmp:
             warm = FakeGodot()
             code, _out, _err = run(warm, make_project(Path(tmp), imported=True))
