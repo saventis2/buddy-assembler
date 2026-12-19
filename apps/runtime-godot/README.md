@@ -148,6 +148,37 @@ turn the view, scroll to zoom, click a place to read about it. `"landView3d"`
 The view only draws while its window is open, at most 30 frames a second, and
 has no shadows.
 
+### Land view goldens
+
+Golden images of the 3D view, so a change to how it looks is caught by a
+command, not by eye. Each command takes the machine lock, so one Godot suite or
+capture runs at a time (a blocked run exits 75):
+
+```powershell
+python apps/runtime-godot/tools/land_view_goldens.py check --godot "C:\path\to\Godot_v4.6.3-stable_win64_console.exe"
+python apps/runtime-godot/tools/land_view_goldens.py check --godot "C:\path\to\Godot_v4.6.3-stable_win64_console.exe" --fault card1px
+python apps/runtime-godot/tools/land_view_goldens.py bless --godot "C:\path\to\Godot_v4.6.3-stable_win64_console.exe" --approved-by owner --reason "why the view changed"
+```
+
+`tools/land_view/capture.gd` renders six shots of the shipped view (noon, dusk,
+night, rain, wide and close) from a made-up buddy: a real renderer, a fixed
+clock, fixed weather and cameras, and the shipped card art. The rain's drops
+are random, so they are left out and the rainy sky stays. `check` compares the
+shots with `tools/land_view/goldens/` within the recorded tolerance, and writes
+a diff sheet when they differ. With `--fault card1px` the card moves one pixel,
+and the check must fail.
+
+The goldens hold only on the machine that blessed them. `goldens.json` records
+the commit, engine, renderer, GPU and driver, and a check anywhere else stops
+as "not comparable" (exit 3). Blessing renders three times: two renders must
+match and a one-pixel drift must not, before it writes the goldens and a sheet
+of old against new. New goldens need the owner's sign-off on that sheet: make
+it by blessing into a scratch folder (`--goldens <dir>`), and bless into the
+repo once the owner approves. Bless refuses uncommitted code, since
+`goldens.json` names the commit that rendered the goldens. Every Godot run gets
+`--no-save` and a fresh scratch APPDATA, so the save files and the real user
+folder are never touched; the capture refuses to run without them.
+
 ## Letters
 
 On the land, the main menu has a Letters window: write to your buddy and it
