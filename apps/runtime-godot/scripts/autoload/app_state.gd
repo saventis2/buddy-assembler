@@ -62,10 +62,20 @@ var _want_shop_catalog_size := -1
 
 func _ready() -> void:
     _load_services()
-    if OS.get_cmdline_user_args().has(NO_SAVE_ARG):
+    if _starts_without_saves():
         _start_without_saves()
         return
     load_state()
+
+
+func _starts_without_saves() -> bool:
+    if OS.get_cmdline_user_args().has(NO_SAVE_ARG):
+        return true
+    # Opening either simulation scene directly must protect saves just as early.
+    for arg in OS.get_cmdline_args():
+        if arg.replace("\\", "/").get_file() in ["SimulateDays.tscn", "LifeSimTest.tscn"]:
+            return true
+    return false
 
 
 # For a process started with NO_SAVE_ARG: default state, saving off, and the

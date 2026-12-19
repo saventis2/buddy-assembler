@@ -14,7 +14,7 @@ buddy-runtime-windows/
 └── SHA256SUMS           # One line per file: "<sha256>  <relative path>"
 ```
 
-No extra runtime DLLs. Godot 4.2 statically links the Windows runtime
+No extra runtime DLLs. Godot 4.6 statically links the Windows runtime
 surface we depend on.
 
 `embed_pck` is currently `false` (see `export_presets.cfg`). Shipping

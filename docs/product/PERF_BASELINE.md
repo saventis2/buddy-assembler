@@ -18,8 +18,9 @@ Multi-hour run (release gate):
 apps\runtime-godot\tests\run_burn_in.ps1 -Duration 10800
 ```
 
-The wrapper verifies exact Godot 4.2.2-stable, then invokes that editor/console
-binary against the development-only `IdleProfile.tscn` with a single
+The wrapper verifies the exact Godot that `toolchain.json` pins (4.6.3-stable),
+then invokes that editor/console binary against the development-only
+`IdleProfile.tscn` with a single
 BuddyActor idling for the requested duration. It samples static memory every
 5 s and captures every frame delta. This source-project probe is not an
 exported-build burn-in; release evidence must label the execution target
@@ -67,10 +68,12 @@ Populate this table on release-rehearsal runs against the exported
 `BuddyRuntime.exe`. Editor-play numbers are informational only and
 must be clearly labeled as such.
 
-| Date (UTC) | Build            | Duration | Avg fps | Max dt ms | Mem drift KB | Notes |
-|------------|------------------|----------|---------|-----------|--------------|-------|
-| _TBD_      | exported v0.1-rc | 600 s    |         |           |              |       |
-| _TBD_      | exported v0.1-rc | 10800 s  |         |           |              |       |
+| Date (UTC) | Build                                       | Duration | Avg fps | Max dt ms | Mem drift KB | Notes                                                                                                                                |
+|------------|---------------------------------------------|----------|---------|-----------|--------------|--------------------------------------------------------------------------------------------------------------------------------------|
+| _TBD_      | exported v0.1-rc                            | 600 s    |         |           |              |                                                                                                                                      |
+| _TBD_      | exported v0.1-rc                            | 10800 s  |         |           |              |                                                                                                                                      |
+| 2026-12-14 | source project, Godot 4.2.2 (informational) | 600 s    | 129.1   | 26.97     | 3377         | last 4.2.2 run, before the upgrade (6d4731b); quiet machine                                                                          |
+| 2026-12-14 | source project, Godot 4.6.3 (informational) | 600 s    | 129.0   | 143.94    | 3347         | one stall in the first 10 s (warm-up, with a 1 MB allocation); steady state matches 4.2.2; memory about 5.7 MB higher; quiet machine |
 
 Record every release. Regression vs. the prior release of > 20% on
 avg fps or > 2x on mem drift blocks the tag until triaged.

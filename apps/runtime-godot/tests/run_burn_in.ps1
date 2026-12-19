@@ -4,9 +4,9 @@
 #   .\run_burn_in.ps1 -Duration 600    # 10 minutes explicit
 #   .\run_burn_in.ps1 -Duration 10800  # 3-hour long burn-in
 #
-# Exact Godot 4.2.2-stable must be on PATH or supplied with -Godot. This
-# wrapper runs the source-project IdleProfile scene; it is not exported-build
-# evidence. The log is written under user:// (on Windows:
+# The exact Godot that toolchain.json pins (4.6.3-stable) must be on PATH or
+# supplied with -Godot. This wrapper runs the source-project IdleProfile
+# scene; it is not exported-build evidence. The log is written under user:// (on Windows:
 # %APPDATA%\Godot\app_userdata\Buddy Runtime\perf\).
 
 param(
