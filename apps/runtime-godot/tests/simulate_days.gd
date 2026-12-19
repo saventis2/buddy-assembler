@@ -13,8 +13,7 @@ const MAX_DAYS := 3650
 
 
 func _ready() -> void:
-	# By now the app has started. Without --no-save it has already read the
-	# save files, and may have written or renamed them, so refuse to go on.
+	# AppState must already have skipped all save loading before this scene runs.
 	if not AppState.is_simulating():
 		_fail("simulate_days: start this with tools/simulate_days.py. It passes %s so the save files are never opened." % AppState.NO_SAVE_ARG)
 		return

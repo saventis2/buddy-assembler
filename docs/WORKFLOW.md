@@ -163,7 +163,7 @@ godot_console.exe --path apps/runtime-godot -- --vertical-slice
 
 ### Headless parse check
 
-Requires Godot 4.2.2-stable and consumes the same checked-in required-suite
+Requires Godot 4.6.3-stable and consumes the same checked-in required-suite
 contract as CI. It starts the real default project path, then runs every
 required test scene with a timeout and exact PASS marker.
 
