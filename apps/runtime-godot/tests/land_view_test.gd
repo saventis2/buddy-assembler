@@ -3,7 +3,7 @@ extends Node
 # Plan 14 step 4: the 3D view of the land (LandView). What it builds from what
 # the buddy knows, where the card stands and how it walks, the light for the
 # hour and the weather, and the mist over what is not found yet. Headless, so
-# nothing here looks at pixels; the render harness does that by eye.
+# nothing here looks at the drawn view; the render harness does that by eye.
 #
 # Expected noise: Godot 4.2's headless (dummy) renderer prints
 # 'Parameter "m" is null' (mesh_get_surface_count) once for each primitive
@@ -39,6 +39,8 @@ func _run_all() -> void:
 	_case("walking_takes_time_and_arrives", func(): return _test_walking())
 	_case("it_builds_what_it_knows", func(): return _test_builds())
 	_case("the_card_stands_where_it_is", func(): return _test_card_stands())
+	_case("the_card_stands_on_its_shadow", func(): return _test_card_on_its_shadow())
+	_case("the_orbit_centres_on_the_body", func(): return _test_orbit_centres_on_body())
 	_case("a_new_decision_is_walked", func(): return _test_new_decision())
 	_case("indoors_the_roof_comes_off", func(): return _test_roof())
 	_case("the_sky_follows_the_clock_and_weather", func(): return _test_sky())
@@ -113,6 +115,53 @@ func _tick(view: Node, seconds: float, step: float = 0.5) -> void:
 
 
 const DAY3 := ["home", "yard", "wood_heap", "big_tree", "patch"]
+
+
+# A frame as the renderer makes one: the body with 10 clear pixels round it.
+func _padded_frame(body: Vector2i) -> Texture2D:
+	var image := Image.create_empty(body.x + 20, body.y + 20, false, Image.FORMAT_RGBA8)
+	image.fill_rect(Rect2i(Vector2i(10, 10), body), Color(0.9, 0.6, 0.3))
+	return ImageTexture.create_from_image(image)
+
+
+# A view with these frames, its card in the pose (idle, wander, sit or sleep).
+func _posed_view(pose: String, frames: Dictionary) -> Node:
+	var intent := "rest" if pose == "sleep" else "tend_home"
+	var busy := NOW - 10 if pose == "idle" else NOW + 3600
+	var journal := [_entry(NOW - 3600, "yard", intent)]
+	var view := _view(_snap(_profile(DAY3, [], "yard", journal, busy)))
+	view.set_card_frames(frames)
+	if pose == "wander":
+		var walk := journal.duplicate(true)
+		walk.append(_entry(NOW + 4, "big_tree", "explore"))
+		view.set_snapshot(_snap(_profile(DAY3, [], "big_tree", walk, NOW + 900), NOW + 5))
+	view.tick(0.5)
+	return view
+
+
+# How far, in metres, the frame's lowest drawn pixel and its pivot's x land from
+# the card's origin, where its shadow is; "" when both are within half a pixel.
+func _feet_error(sprite: Sprite3D, pivot: Vector2) -> String:
+	var texture := sprite.texture
+	var image := texture.get_image() if texture != null else null
+	if image == null or image.is_empty():
+		return "the frame's pixels can't be read headless"
+	if image.is_compressed():
+		image.decompress()
+	var used := image.get_used_rect()
+	var w := float(texture.get_width())
+	var h := float(texture.get_height())
+	var px := sprite.pixel_size
+	var feet := (sprite.offset.y + h * 0.5 - float(used.end.y)) * px
+	var x := pivot.x if pivot.x >= 0.0 else w * 0.5
+	if sprite.flip_h:
+		x = w - x
+	var across := (x - w * 0.5 + sprite.offset.x) * px
+	if absf(feet) > px * 0.5:
+		return "its lowest drawn pixel is %.3f m (%.1f px) above the card's origin" % [feet, feet / px]
+	if absf(across) > px * 0.5:
+		return "its pivot is %.3f m (%.1f px) across from the card's origin" % [across, across / px]
+	return ""
 
 
 # --- cases ---------------------------------------------------------------
@@ -319,6 +368,59 @@ func _test_card_stands() -> Variant:
 	_drop(away)
 	if not hidden or pose_away != "":
 		return "while visiting the card should be hidden with no pose, got shown=%s pose '%s'" % [not hidden, pose_away]
+	return ""
+
+
+# Frame anchors for stand, walk, sit and lie: each frame's lowest drawn pixel
+# lands on the card's origin, where its shadow is, under the frame's pivot when
+# it has one. For the pictures that ship with the app (no pivots, 10 clear
+# pixels under the feet) and for frames made like the renderer's (pivots on the
+# pack's floor line, 10 px below the feet, 15 px when walking).
+func _test_card_on_its_shadow() -> Variant:
+	var bodies := {"idle": Vector2i(30, 60), "wander": Vector2i(34, 56), "sit": Vector2i(32, 46), "sleep": Vector2i(60, 28)}
+	var shipped := {}
+	var made := {}
+	for pose in bodies.keys():
+		shipped[pose] = {"frames": [load("res://content/core_pack/character/%s.png" % pose)],
+			"pivots": [Vector2(-1.0, -1.0)], "seconds": 0.5, "ping_pong": false}
+		var body: Vector2i = bodies[pose]
+		var below := 15.0 if pose == "wander" else 10.0
+		made[pose] = {"frames": [_padded_frame(body)],
+			"pivots": [Vector2(10.0 + body.x * 0.4, 10.0 + body.y + below)], "seconds": 0.5, "ping_pong": false}
+	for art in [["shipped", shipped], ["made", made]]:
+		var frames: Dictionary = art[1]
+		for pose in bodies.keys():
+			var view := _posed_view(pose, frames)
+			var shown: String = view.card_pose_now()
+			var sprite := view.card_node().get_node("Sprite") as Sprite3D
+			var err := _feet_error(sprite, (frames[pose]["pivots"] as Array)[0])
+			_drop(view)
+			if shown != pose:
+				return "%s art: expected the card in '%s', got '%s'" % [art[0], pose, shown]
+			if err != "":
+				return "%s art, %s: %s" % [art[0], pose, err]
+	return ""
+
+
+# The orbit aims at the middle of the buddy's body on the ground it stands on,
+# on the flat and on the high ground's mound, and stays on it as time passes.
+func _test_orbit_centres_on_body() -> Variant:
+	var found := DAY3 + ["high_ground"]
+	for where in ["yard", "high_ground"]:
+		var view := _view(_snap(_profile(found, [], where, [_entry(NOW - 3600, where, "tend_home")], NOW + 3600)))
+		for seconds in [0.0, 2.0]:
+			view.tick(seconds)
+			var card: Node3D = view.card_node()
+			var body := card.global_position + Vector3(0.0, LandView.CARD_HEIGHT * 0.5, 0.0)
+			var eye: Transform3D = view.viewport().get_camera_3d().global_transform
+			var ahead := -eye.basis.z
+			var to_body := body - eye.origin
+			var miss := (to_body - ahead * to_body.dot(ahead)).length()
+			var lift := card.global_position.y
+			if miss > 0.01 or (where == "high_ground" and lift < 1.0):
+				_drop(view)
+				return "%s after %.0f s: the orbit aims %.2f m off the middle of the body (the card is %.2f m up)" % [where, seconds, miss, lift]
+		_drop(view)
 	return ""
 
 

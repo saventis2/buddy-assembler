@@ -97,11 +97,12 @@ var _last_t := 0
 var _walk_points: Array = []
 var _walk_start := 0.0
 var _stand_point := Vector3.ZERO
-var _card_pos := Vector3.ZERO
 var _card_walking := false
 var _card_pose := ""
 var _card_dir := Vector3.ZERO
 var _flip := false
+# Texture -> the row just below its lowest drawn pixel: where its feet are.
+var _feet_rows := {}
 var _target := Vector3.ZERO
 var _yaw := 0.6
 var _pitch := deg_to_rad(50.0)
@@ -1038,21 +1039,37 @@ func _apply_card_frames() -> void:
 	var has_art := not frames.is_empty() and frames[0] is Texture2D
 	_sprite.visible = has_art
 	_placeholder.visible = not has_art
+	_feet_rows.clear()
 	if has_art:
 		# Scaled by the character itself, not its frame: a frame can carry empty
-		# space round the character. (No image headless; then the frame's height.)
+		# space round the character. (Pixels unreadable: the frame's height.)
 		var texture: Texture2D = frames[0]
-		var height := float(texture.get_height())
-		var image := texture.get_image()
-		if image != null and not image.is_empty():
-			if image.is_compressed():
-				image.decompress()
-			var used := image.get_used_rect()
-			if used.size.y > 0:
-				height = float(used.size.y)
+		var used := _drawn_rect(texture)
+		var height := float(used.size.y) if used.size.y > 0 else float(texture.get_height())
 		_sprite.pixel_size = CARD_HEIGHT / maxf(1.0, height)
+		# Every frame stands on its lowest drawn pixel. The pictures carry 10 clear
+		# pixels under the feet, and an assembled frame's pivot sits on the pack's
+		# floor line, 10 to 15 pixels below them, so the card floated over its
+		# shadow. The land view's poses (stand, walk, look about, sit, lie) all
+		# keep a foot on the ground; frames off the ground would need their own.
+		for entry_variant in _frames.values():
+			for frame_variant in _arr(_dict(entry_variant).get("frames", [])):
+				if frame_variant is Texture2D:
+					var drawn := _drawn_rect(frame_variant)
+					if drawn.size.y > 0:
+						_feet_rows[frame_variant] = float(drawn.end.y)
 	else:
 		_sprite.pixel_size = 0.02
+
+
+# The part of a frame with any colour in it; empty when its pixels can't be read.
+static func _drawn_rect(texture: Texture2D) -> Rect2i:
+	var image := texture.get_image()
+	if image == null or image.is_empty():
+		return Rect2i()
+	if image.is_compressed():
+		image.decompress()
+	return image.get_used_rect()
 
 
 func _apply_snapshot() -> void:
@@ -1088,7 +1105,7 @@ func _apply_snapshot() -> void:
 		_rain_shown = _rain_target
 	_update_card(0.0)
 	if first:
-		_target = _card_pos if _card.visible else _home_or_zero()
+		_target = _orbit_goal()
 		_apply_camera()
 	_update_sky()
 
@@ -1210,7 +1227,6 @@ func _update_card(_delta: float) -> void:
 		pos = walk["pos"]
 		walking = bool(walk["walking"])
 		_card_dir = walk["dir"]
-	_card_pos = pos
 	_card_walking = walking
 	_card_pose = card_pose(_snapshot, _clock, walking)
 	_card.position = Vector3(pos.x, ground_height(_points, pos) + CARD_LIFT, pos.z)
@@ -1244,6 +1260,10 @@ func _update_sprite() -> void:
 		pivot = pivots[index]
 	var w := float(texture.get_width())
 	var h := float(texture.get_height())
+	# The feet: its lowest drawn pixel, under the pivot (the middle without one).
+	var feet := float(_feet_rows.get(texture, -1.0))
+	if feet > 0.0:
+		pivot = Vector2(pivot.x if pivot.x >= 0.0 else w * 0.5, feet)
 	var offset := Vector2(0.0, h * 0.5)
 	if pivot.x >= 0.0 and pivot.y >= 0.0:
 		offset = Vector2(w * 0.5 - pivot.x, pivot.y - h * 0.5)
@@ -1256,9 +1276,17 @@ func _update_sprite() -> void:
 
 
 func _update_camera(delta: float) -> void:
-	var goal := _card_pos if _card.visible else _home_or_zero()
-	_target = _target.lerp(goal, 1.0 - exp(-3.0 * delta))
+	_target = _target.lerp(_orbit_goal(), 1.0 - exp(-3.0 * delta))
 	_apply_camera()
+
+
+# The middle of the buddy's body, on whatever ground it stands on; the house
+# while it is away. (Aiming at its feet at height 0 put the view below the
+# buddy, and further below it on the high ground.)
+func _orbit_goal() -> Vector3:
+	if _card.visible:
+		return _card.position + Vector3(0.0, CARD_HEIGHT * 0.5, 0.0)
+	return _home_or_zero()
 
 
 func _apply_camera() -> void:
