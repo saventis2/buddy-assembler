@@ -1,0 +1,77 @@
+{
+  "blessed_at": "2026-12-19T13:20:56Z",
+  "commit": "a243d6a0dbed6d44c0c96abbc9f8e89742c2d15b",
+  "drift_caught": {
+    "close": 1109,
+    "dusk": 297,
+    "night": 297,
+    "noon": 297,
+    "rain": 297,
+    "wide": 79
+  },
+  "driver": "NVIDIA 32.0.16.2124",
+  "engine": "4.6.3-stable (official)",
+  "gpu": "NVIDIA GeForce RTX 4070 Ti SUPER (NVIDIA)",
+  "reason": "first goldens of the land view, as shipped in Plan 14",
+  "renderer": "opengl3/gl_compatibility",
+  "shots": {
+    "close": {
+      "card_feet": [
+        320.0,
+        198.6
+      ],
+      "file": "close.png",
+      "raining": false,
+      "sha256": "4208321f0606a4b8ab03618eb2e494076f22252b92c5a50c79bf9ad4a70a2aaa"
+    },
+    "dusk": {
+      "card_feet": [
+        320.0,
+        199.28
+      ],
+      "file": "dusk.png",
+      "raining": false,
+      "sha256": "8f8f771fd374dc5158395c51093110f6bf7ee9e3a4675855febd9b26e6ffd506"
+    },
+    "night": {
+      "card_feet": [
+        320.0,
+        199.28
+      ],
+      "file": "night.png",
+      "raining": false,
+      "sha256": "197113dd3dfaa4f1777b74f0a21f7b0de672e09939d58a111db3e70c7430268c"
+    },
+    "noon": {
+      "card_feet": [
+        320.0,
+        199.28
+      ],
+      "file": "noon.png",
+      "raining": false,
+      "sha256": "f146ffced0ace83c4684e25716c2205ec4279f5f00155f51cfd4dc31e6ebb21b"
+    },
+    "rain": {
+      "card_feet": [
+        320.0,
+        199.28
+      ],
+      "file": "rain.png",
+      "raining": true,
+      "sha256": "4515a02df07adddca6d36bf8e2bafa9073029d4aabb667a88ac0ad372ea4fc4a"
+    },
+    "wide": {
+      "card_feet": [
+        320.0,
+        199.69
+      ],
+      "file": "wide.png",
+      "raining": false,
+      "sha256": "bcbc2fbca85fc1a2eee264316e196e0e11dd13c68aa57126f3cb6a0e7cdaefa5"
+    }
+  },
+  "tolerance": {
+    "channel": 0,
+    "pixels": 0
+  }
+}
