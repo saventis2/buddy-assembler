@@ -3,8 +3,8 @@
 **Pack:** `core_pack`  
 **Version:** 1.0.1  
 **Schema version:** 1  
-**Approved:** 2026-04-20  
-**Approver:** J (project lead)
+**Approved:** pending for 1.0.1 (1.0.0 was approved 2026-04-20)  
+**Approver:** pending for 1.0.1 (J, project lead, approved 1.0.0)
 
 This file records the origin, transformation pipeline, and approval status of
 every asset category in `core_pack`. It is the shipping-content provenance
@@ -18,8 +18,8 @@ manifest required by PR-13.
 
 | Attribute | Value |
 |-----------|-------|
-| Source | MapleStory v83 WZ data (taxonomy / state reference only) |
-| Transformation | Python export pipeline (`tools/character_export/`) → PNG strip → JSON animation manifest |
+| Source | MapleStory v83 WZ character images (body, head, face, hair and equipment) from a local data dump, composited per frame; the outfit is `combinations/last_combo.json` |
+| Transformation | `tools/importers/export_runtime_character_sprites.py`, which renders each frame with `tools/importers/render_character_frame.py`, face included → a PNG per pose, a sheet per animation and its JSON animation manifest |
 | IP posture | Derived visual output, no raw WZ/NX committed |
 | Notes | Frame anchors extracted from WZ navel metadata; pivots are floor-relative. Consult `docs/product/CONTENT_SCHEMA.md` for coordinate conventions. The face is baked into every picture (`faceMode: embedded`; the runtime has no face overlay). The gift animation (`animations/gift*`) is exported from the same combo with no weapon, so the gift box fits between the hands. |
 | Status | ✅ Approved for V1 shipping |
