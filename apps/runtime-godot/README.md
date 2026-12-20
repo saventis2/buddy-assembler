@@ -162,24 +162,29 @@ python apps/runtime-godot/tools/land_view_goldens.py bless --godot "C:\path\to\G
 
 `tools/land_view/capture.gd` renders six shots of the shipped view (noon, dusk,
 night, rain, wide and close) from a made-up buddy: a real renderer, a fixed
-clock, fixed weather and cameras, and the shipped card art. The rain's drops
+clock, fixed weather and cameras, mouse input off, and the shipped card art,
+which it first checks is imported from the committed files. The rain's drops
 are random, so they are left out and the rainy sky stays. `check` compares the
 shots, whether it rains and where the card stands with
 `tools/land_view/goldens/`, within the recorded tolerance, and writes a diff
 sheet when they differ. Every check also renders the card moved one pixel and
-fails unless each shot catches it, so a loosened tolerance cannot hide drift.
-Exit codes: 0 pass, 1 the images fail, 3 not comparable, 4 no verdict.
+fails unless each shot catches that change on its own, so a loosened tolerance
+cannot hide drift. Exit codes: 0 pass, 1 the images fail, 3 not comparable, 4
+no verdict.
 
 The goldens hold only on the machine that blessed them. `goldens.json` records
 the commit, engine, renderer, GPU and driver, and a check anywhere else stops
-as "not comparable". Blessing refuses uncommitted changes in the project,
-renders three times (two renders must match, and the one-pixel drift must
-not), then writes the goldens in place and a sheet of the old goldens against
-the new, each labelled with the start of its file's sha256. The owner signs
-off on that sheet before the goldens are committed; if they do not, discard
-the folder's changes. Every Godot run is imported fresh and gets `--no-save`
-and a scratch user folder, so neither the save files nor the real user folder
-is opened, and the capture refuses to run without them.
+as "not comparable". Blessing refuses any uncommitted change in the project,
+goldens included, renders three times (two renders must match, and the
+one-pixel drift must not), then writes the goldens in place and a sheet of the
+committed goldens against the new ones, with removed shots marked and each
+image labelled with the start of its sha256. The owner signs off on that sheet
+before the goldens are committed; if they do not, discard the folder's changes
+before blessing again. `--sheet` must be a `.png` outside the project. Every
+Godot run is imported fresh and gets `--no-save` and a scratch user folder of
+its own, so neither the save files nor the real user folder is opened: the
+capture refuses to run without them, and the app starts without its saves for
+it.
 
 ## Letters
 

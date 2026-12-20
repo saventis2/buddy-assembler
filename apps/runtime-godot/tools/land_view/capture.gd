@@ -3,9 +3,9 @@ extends SceneTree
 # Renders the shipped land view from a made-up buddy to PNG files: the land
 # view's golden images (README, "Land view goldens"). Run it only through
 # tools/land_view_goldens.py, which holds the machine lock, checks the engine,
-# imports the project and gives Godot --no-save and a scratch user folder.
-# Godot writes its log to the user folder before any script runs, so this
-# script's own refusals (see refusal()) are the second line, not the first.
+# imports the project and gives Godot --no-save and a scratch user folder it
+# marks. Godot writes its log to the user folder before any script runs, so
+# this script's own refusals (see refusal()) are the second line, not the first.
 #
 # Nothing in a shot can vary between runs: the profile, the clock, the time zone,
 # the weather, the camera, the card's art and the ticks are fixed, the view seeds
@@ -14,11 +14,17 @@ extends SceneTree
 # change to the view. --fault=card1px moves the card one screen pixel to the
 # right before each render: the drift the golden compare must catch.
 
+# AppState's _ready runs before this script and reads this on the main loop's
+# script: it starts without the saves, however the script's path is spelled.
+const STARTS_WITHOUT_SAVES := true
+
 const LandView = preload("res://scripts/land_view.gd")
 const LandData = preload("res://scripts/services/land_data.gd")
 const WorldService = preload("res://scripts/services/world_service.gd")
 
 const NO_SAVE_ARG := "--no-save"
+# land_view_goldens.py puts this file in the scratch folder it passes as --scratch.
+const SCRATCH_MARKER := "land_view_scratch"
 const RESULT_PREFIX := "land_view_capture: RESULT "
 # A script error stops _run without quitting: give up rather than hang.
 const WATCHDOG_SECONDS := 60.0
@@ -62,9 +68,9 @@ func _arg(name: String) -> String:
 
 
 func _run() -> void:
-	var os_name := OS.get_name()
-	var why := refusal(OS.get_cmdline_user_args(), DisplayServer.get_name(), os_name,
-		OS.get_environment("USERPROFILE" if os_name == "Windows" else "HOME"), OS.get_user_data_dir())
+	var scratch := _arg("scratch")
+	var marked := scratch != "" and FileAccess.file_exists(scratch.path_join(SCRATCH_MARKER))
+	var why := refusal(OS.get_cmdline_user_args(), DisplayServer.get_name(), scratch, marked, OS.get_user_data_dir())
 	if why != "":
 		push_error("land_view_capture: " + why)
 		quit(2)
@@ -76,10 +82,12 @@ func _run() -> void:
 		quit(2)
 		return
 	DirAccess.make_dir_recursive_absolute(out)
+	# The window is a real one on the desktop: no mouse may turn the camera.
+	root.gui_disable_input = true
 	var layout := WorldService.new().town_map(LandData.LAND)
 	var frames := _card_frames()
 	if frames.is_empty():
-		push_error("land_view_capture: the card art did not load; import the project first")
+		push_error("land_view_capture: the card art is not imported from the committed files; import the project again")
 		quit(1)
 		return
 	var shots := {}
@@ -101,17 +109,18 @@ func _run() -> void:
 
 
 # Why it must not run, or "". The save files stay shut with --no-save (AppState
-# also starts without them for this script), and a scratch user folder keeps
-# Godot's own files out of the real one. The headless renderer draws nothing.
+# also starts without them for this script), and Godot's own files stay in the
+# scratch folder land_view_goldens.py made and marked: the user folder must be
+# inside it, wherever the real one is. The headless renderer draws nothing.
 # Static, so tests/land_view_capture_test.gd can check every refusal.
-static func refusal(user_args: PackedStringArray, display: String, os_name: String, home: String, data_dir: String) -> String:
+static func refusal(user_args: PackedStringArray, display: String, scratch: String, marked: bool, data_dir: String) -> String:
 	if not user_args.has(NO_SAVE_ARG):
 		return "refusing to run without %s" % NO_SAVE_ARG
-	home = home.replace("\\", "/").trim_suffix("/")
-	var data := data_dir.replace("\\", "/")
-	var real := home + str({"Windows": "/AppData/Roaming/", "macOS": "/Library/Application Support/"}.get(os_name, "/.local/share/"))
-	if home == "" or data.to_lower().begins_with(real.to_lower()):
-		return "refusing to run in the real user folder (%s): give it a scratch APPDATA" % data
+	var root_dir := scratch.replace("\\", "/").trim_suffix("/").to_lower()
+	if root_dir == "" or not marked:
+		return "refusing to run without the scratch folder land_view_goldens.py makes (--scratch=<folder> holding %s)" % SCRATCH_MARKER
+	if not (data_dir.replace("\\", "/").to_lower() + "/").begins_with(root_dir + "/"):
+		return "refusing to run with the user folder (%s) outside the scratch folder (%s)" % [data_dir, scratch]
 	if display == "headless":
 		return "needs a real renderer: the headless one draws nothing"
 	return ""
@@ -122,11 +131,26 @@ func _card_frames() -> Dictionary:
 	var sprites: Dictionary = (manifest["visual"] as Dictionary)["sprites"]
 	var frames := {}
 	for state in CARD_STATES:
-		var texture := load(PACK + str(sprites[state])) as Texture2D
-		if texture == null:
+		var path := PACK + str(sprites[state])
+		var texture := load(path) as Texture2D
+		if texture == null or not imported_as_committed(texture.get_image(), Image.load_from_file(ProjectSettings.globalize_path(path))):
 			return {}
 		frames[state] = {"frames": [texture], "pivots": [Vector2(-1.0, -1.0)], "seconds": 0.5, "ping_pong": false}
 	return frames
+
+
+# Whether an imported image is the committed PNG, after the importer's own steps
+# for the card art (lossless, fix_alpha_border on): a failed or stale import
+# would otherwise draw old art. Static, so the headless test can check it.
+static func imported_as_committed(imported: Image, source: Image) -> bool:
+	if imported == null or source == null:
+		return false
+	var want := source.duplicate() as Image
+	want.convert(Image.FORMAT_RGBA8)
+	want.fix_alpha_edges()
+	var got := imported.duplicate() as Image
+	got.convert(Image.FORMAT_RGBA8)
+	return got.get_size() == want.get_size() and got.get_data() == want.get_data()
 
 
 # In the yard, an hour after it walked there from home, free and awake.
@@ -173,10 +197,18 @@ func _shot(shot_name: String, spec: Array, layout: Dictionary, frames: Dictionar
 	if fault == "card1px":
 		var depth := -(camera.global_transform.affine_inverse() * card.global_position).z
 		card.global_position += camera.project_position(feet + Vector2(1.0, 0.0), depth) - camera.project_position(feet, depth)
+		# Where it stands now, so land_view_goldens.py can see it moved 1 px.
+		feet = camera.unproject_position(card.global_position)
+	var aim := camera.global_transform
 	view.viewport().render_target_update_mode = SubViewport.UPDATE_ONCE
 	await process_frame
 	await RenderingServer.frame_post_draw
-	view.viewport().get_texture().get_image().save_png(out.path_join(shot_name + ".png"))
+	var still := camera.global_transform.is_equal_approx(aim)
+	if still:
+		view.viewport().get_texture().get_image().save_png(out.path_join(shot_name + ".png"))
 	root.remove_child(view)
 	view.free()
+	if not still:
+		push_error("land_view_capture: the camera moved while %s was drawn" % shot_name)
+		return {}
 	return {"file": shot_name + ".png", "card_feet": [snappedf(feet.x, 0.01), snappedf(feet.y, 0.01)], "raining": raining}
