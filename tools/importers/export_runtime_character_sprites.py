@@ -326,7 +326,7 @@ def _export_state_animation(
     return anim_json_path, warnings
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Export runtime-godot buddy sprites and animations from saved combo.")
     parser.add_argument(
         "--combo-json",
@@ -378,10 +378,21 @@ def main() -> int:
         default=True,
         help="Export animation metadata + sprite sheets (default: enabled)",
     )
+    # The runtime draws only faces embedded in the art (there is no face overlay),
+    # so the face is baked in unless asked otherwise. Art exported without it
+    # shows a blank, smudged face.
     parser.add_argument(
         "--bake-face",
+        dest="bake_face",
         action="store_true",
-        help="Composite face layer into output PNGs (default: off for runtime overlay emotes).",
+        default=True,
+        help="Composite the face layer into output PNGs (default: enabled; the runtime draws only embedded faces).",
+    )
+    parser.add_argument(
+        "--no-bake-face",
+        dest="bake_face",
+        action="store_false",
+        help="Leave the face layer out of output PNGs (the runtime then shows no face).",
     )
     parser.add_argument(
         "--no-export-animations",
@@ -389,7 +400,11 @@ def main() -> int:
         action="store_false",
         help="Only export static state sprites",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
     combo_path = (repo_root / args.combo_json).resolve()

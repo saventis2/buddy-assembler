@@ -275,3 +275,10 @@ Optional flags:
 - `--max-frames 8` limits frames per action animation.
 - `--default-delay-ms 120` sets fallback frame timing when action delay metadata is missing.
 - `--no-export-animations` exports only static state PNGs.
+- `--no-bake-face` leaves the face out of the PNGs. The app draws only faces that are part of
+  the art, so pictures exported this way show a blank face. The face is baked in by default.
+
+The gift animation (`animations/gift.json`, `gift_sheet.png` and `gift/frames/`) comes from the
+same combo without its weapon, so the gift box fits between the hands. To re-export it, run the
+export again with a copy of the combo whose `weapon_id` is empty, and keep only those gift files
+from that run.

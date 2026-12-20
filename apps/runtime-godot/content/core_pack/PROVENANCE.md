@@ -1,7 +1,7 @@
 # core_pack — Provenance Record
 
 **Pack:** `core_pack`  
-**Version:** 0.1.1  
+**Version:** 1.0.1  
 **Schema version:** 1  
 **Approved:** 2026-04-20  
 **Approver:** J (project lead)
@@ -21,7 +21,7 @@ manifest required by PR-13.
 | Source | MapleStory v83 WZ data (taxonomy / state reference only) |
 | Transformation | Python export pipeline (`tools/character_export/`) → PNG strip → JSON animation manifest |
 | IP posture | Derived visual output, no raw WZ/NX committed |
-| Notes | Frame anchors extracted from WZ navel metadata; pivots are floor-relative. Consult `docs/product/CONTENT_SCHEMA.md` for coordinate conventions. |
+| Notes | Frame anchors extracted from WZ navel metadata; pivots are floor-relative. Consult `docs/product/CONTENT_SCHEMA.md` for coordinate conventions. The face is baked into every picture (`faceMode: embedded`; the runtime has no face overlay). The gift animation (`animations/gift*`) is exported from the same combo with no weapon, so the gift box fits between the hands. |
 | Status | ✅ Approved for V1 shipping |
 
 ### `character/emotes/` — face overlay frames
