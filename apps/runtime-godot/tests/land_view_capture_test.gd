@@ -30,8 +30,10 @@ func _ready() -> void:
 
 func _run_all() -> void:
 	_case("needs_no_save", func(): return _expect(["--out=shots"], "Windows", TMP, true, USER_DIR, "without --no-save"))
-	_case("needs_a_scratch_folder", func(): return _expect(ARGS, "Windows", "", true, USER_DIR, "scratch folder"))
-	_case("needs_the_scratch_marker", func(): return _expect(ARGS, "Windows", TMP, false, USER_DIR, "scratch folder"))
+	# An empty scratch folder would hold every Linux path ("/" + anything).
+	_case("needs_a_scratch_folder", func(): return _expect(ARGS, "X11", "", true, "/tmp/lv/godot/app_userdata/Buddy Runtime",
+		"without the scratch folder"))
+	_case("needs_the_scratch_marker", func(): return _expect(ARGS, "Windows", TMP, false, USER_DIR, "without the scratch folder"))
 	_case("refuses_a_user_folder_outside_it", func(): return _expect(ARGS, "Windows", TMP, true,
 		"C:/Users/pip/AppData/Roaming/Godot/app_userdata/Buddy Runtime", "outside the scratch folder"))
 	_case("refuses_a_folder_that_only_starts_alike", func(): return _expect(ARGS, "X11", "/tmp/lv", true,
