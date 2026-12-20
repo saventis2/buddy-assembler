@@ -130,17 +130,21 @@ func _padded_frame(body: Vector2i, below: int) -> Texture2D:
 	return ImageTexture.create_from_image(image)
 
 
-# A view with these frames, its card in the pose (idle, wander, sit or sleep).
-func _posed_view(pose: String, frames: Dictionary) -> Node:
-	var intent := "rest" if pose == "sleep" else "tend_home"
+# A view with these frames, its card in the pose (idle, wander, sit, sleep or
+# happy). It walks from the yard to the big tree, or back when reverse.
+func _posed_view(pose: String, frames: Dictionary, reverse := false) -> Node:
+	var intents := {"sleep": "rest", "happy": "explore"}
+	var intent: String = intents.get(pose, "tend_home")
 	var busy := NOW - 10 if pose == "idle" else NOW + 3600
-	var journal := [_entry(NOW - 3600, "yard", intent)]
-	var view := _view(_snap(_profile(DAY3, [], "yard", journal, busy)))
+	var start := "big_tree" if reverse else "yard"
+	var journal := [_entry(NOW - 3600, start, intent)]
+	var view := _view(_snap(_profile(DAY3, [], start, journal, busy)))
 	view.set_card_frames(frames)
 	if pose == "wander":
+		var goal := "yard" if reverse else "big_tree"
 		var walk := journal.duplicate(true)
-		walk.append(_entry(NOW + 4, "big_tree", "explore"))
-		view.set_snapshot(_snap(_profile(DAY3, [], "big_tree", walk, NOW + 900), NOW + 5))
+		walk.append(_entry(NOW + 4, goal, "explore"))
+		view.set_snapshot(_snap(_profile(DAY3, [], goal, walk, NOW + 900), NOW + 5))
 	view.tick(0.5)
 	return view
 
@@ -372,17 +376,19 @@ func _test_card_stands() -> Variant:
 	return ""
 
 
-# Frame anchors for stand, walk, sit and lie: every frame of every pose lands
-# its ground contact on the card's origin, where its shadow is, under the
-# frame's pivot when it has one, and the standing body is CARD_HEIGHT tall.
-# For the pictures that ship with the app (no pivots, 10 clear pixels under the
-# feet) and for frames made like the renderer's: several per pose, each with
-# its own size, clear space and pivot (on the pack's floor line, 10 px below
-# the feet, 15 px when walking), standing played forwards and back.
+# Frame anchors for stand, walk, sit and lie (and the happy look about): every
+# frame of every pose lands its ground contact on the card's origin, where its
+# shadow is, under the frame's pivot when it has one, facing either way, and
+# the standing body is CARD_HEIGHT tall. For the pictures that ship with the
+# app (no pivots, 10 clear pixels under the feet) and for frames made like the
+# renderer's: several per pose, each with its own size, clear space and pivot
+# (on the pack's floor line, 10 px below the feet, 15 px when walking), the
+# standing and happy ones played forwards and back as stand1 and alert are.
 func _test_card_on_its_shadow() -> Variant:
 	var bodies := {"idle": [Vector2i(30, 60), Vector2i(30, 59), Vector2i(31, 58)],
 		"wander": [Vector2i(34, 56), Vector2i(36, 55), Vector2i(34, 57), Vector2i(35, 56)],
-		"sit": [Vector2i(32, 46), Vector2i(33, 45)], "sleep": [Vector2i(60, 28), Vector2i(61, 27)]}
+		"sit": [Vector2i(32, 46), Vector2i(33, 45)], "sleep": [Vector2i(60, 28), Vector2i(61, 27)],
+		"happy": [Vector2i(32, 58), Vector2i(33, 57), Vector2i(32, 59)]}
 	var shipped := {}
 	var made := {}
 	var known := {}  # texture -> [its ground contact row, its pivot]
@@ -400,41 +406,72 @@ func _test_card_on_its_shadow() -> Variant:
 			frames.append(frame)
 			pivots.append(pivot)
 			known[frame] = [10.0 + body.y, pivot]
-		made[pose] = {"frames": frames, "pivots": pivots, "seconds": 0.25, "ping_pong": pose == "idle"}
+		made[pose] = {"frames": frames, "pivots": pivots, "seconds": 0.25, "ping_pong": pose in ["idle", "happy"]}
 	var standing := {"shipped": float((shipped["idle"]["frames"][0] as Texture2D).get_height() - 20),
 		"made": float((bodies["idle"][0] as Vector2i).y)}
 	for art in [["shipped", shipped], ["made", made]]:
 		var frames: Dictionary = art[1]
 		for pose in bodies.keys():
-			var view := _posed_view(pose, frames)
-			var entry: Dictionary = frames[pose]
-			var count := (entry["frames"] as Array).size()
-			var seen := {}
-			var err := ""
-			for _step in count * 2:
-				var sprite := view.card_node().get_node("Sprite") as Sprite3D
-				var shown: String = view.card_pose_now()
-				if shown != pose:
-					err = "expected the card in '%s', got '%s'" % [pose, shown]
-					break
-				if absf(sprite.pixel_size * float(standing[art[0]]) - LandView.CARD_HEIGHT) > 0.001:
-					err = "the standing body is %.3f m tall, not %.1f" % [sprite.pixel_size * float(standing[art[0]]), LandView.CARD_HEIGHT]
-					break
-				var frame_known: Array = known.get(sprite.texture, [])
-				if frame_known.is_empty():
-					err = "the card shows a frame it was not given"
-					break
-				seen[sprite.texture] = true
-				err = _feet_error(sprite, frame_known[0], frame_known[1])
+			var faced := {}
+			for reverse in ([false, true] if pose == "wander" else [false]):
+				var view := _posed_view(pose, frames, reverse)
+				var err := _play_on_its_shadow(view, pose, frames[pose], known, float(standing[art[0]]), faced)
+				_drop(view)
 				if err != "":
-					err = "frame %d: %s" % [(entry["frames"] as Array).find(sprite.texture), err]
-					break
-				view.tick(float(entry["seconds"]))
-			if err == "" and seen.size() != count:
-				err = "it showed %d of its %d frames" % [seen.size(), count]
-			_drop(view)
-			if err != "":
-				return "%s art, %s: %s" % [art[0], pose, err]
+					return "%s art, %s: %s" % [art[0], pose, err]
+			if pose == "wander" and faced.size() != 2:
+				return "%s art: walking both ways should face both ways, faced %s" % [art[0], faced.keys()]
+	return ""
+
+
+# Plays the pose's frames twice over and checks each one shown: that it is one
+# of the pose's own, on its shadow under its pivot, with the standing body
+# CARD_HEIGHT tall, and that they come in order. Notes which way it faced.
+func _play_on_its_shadow(view: Node, pose: String, entry: Dictionary, known: Dictionary, standing: float, faced: Dictionary) -> String:
+	var frames: Array = entry["frames"]
+	var order: Array = []
+	for _step in frames.size() * 2:
+		var sprite := view.card_node().get_node("Sprite") as Sprite3D
+		var shown: String = view.card_pose_now()
+		if shown != pose:
+			return "expected the card in '%s', got '%s'" % [pose, shown]
+		var index := frames.find(sprite.texture)
+		if index < 0:
+			return "it shows a frame that is not one of its own"
+		if absf(sprite.pixel_size * standing - LandView.CARD_HEIGHT) > 0.001:
+			return "the standing body is %.3f m tall, not %.1f" % [sprite.pixel_size * standing, LandView.CARD_HEIGHT]
+		var frame_known: Array = known[sprite.texture]
+		var err := _feet_error(sprite, frame_known[0], frame_known[1])
+		if err != "":
+			return "frame %d: %s" % [index, err]
+		order.append(index)
+		faced[sprite.flip_h] = true
+		view.tick(float(entry["seconds"]))
+	return _order_error(order, frames.size(), bool(entry["ping_pong"]))
+
+
+# "" when the frames shown step one at a time: round and round, or (bounce, with
+# more than two) forwards and back, 0 1 2 1 0 ..., turning only at the ends and
+# playing back at least once.
+func _order_error(order: Array, count: int, bounce: bool) -> String:
+	var direction := 0
+	var played_back := false
+	for i in range(1, order.size()):
+		var a: int = order[i - 1]
+		var b: int = order[i]
+		if not bounce or count <= 2:
+			if b != (a + 1) % count:
+				return "frames went %s, not round in order" % [order]
+			continue
+		var step := b - a
+		var at_end := a == 0 or a == count - 1
+		if absi(step) != 1 or (not at_end and direction != 0 and step != direction):
+			return "frames went %s, not forwards and back" % [order]
+		if a == count - 1:
+			played_back = true
+		direction = step
+	if bounce and count > 2 and not played_back:
+		return "frames went %s, never back" % [order]
 	return ""
 
 
