@@ -61,7 +61,11 @@ func _give_up() -> void:
 
 
 func _arg(name: String) -> String:
-	for arg in OS.get_cmdline_user_args():
+	return _value(OS.get_cmdline_user_args(), name)
+
+
+static func _value(user_args: PackedStringArray, name: String) -> String:
+	for arg in user_args:
 		if arg.begins_with("--%s=" % name):
 			return arg.substr(name.length() + 3)
 	return ""
@@ -77,11 +81,15 @@ func _run() -> void:
 		return
 	var out := _arg("out")
 	var fault := _arg("fault")
-	if out == "" or not (fault in ["", "card1px"]):
-		push_error("land_view_capture: want --out=<dir> and at most --fault=card1px")
+	if not (fault in ["", "card1px"]):
+		push_error("land_view_capture: want at most --fault=card1px")
 		quit(2)
 		return
-	DirAccess.make_dir_recursive_absolute(out)
+	# A new folder: no file or link already in it can send a shot elsewhere.
+	if DirAccess.make_dir_absolute(out) != OK:
+		push_error("land_view_capture: --out must be a new folder: " + out)
+		quit(2)
+		return
 	# The window is a real one on the desktop: no mouse may turn the camera.
 	root.gui_disable_input = true
 	var layout := WorldService.new().town_map(LandData.LAND)
@@ -110,8 +118,9 @@ func _run() -> void:
 
 # Why it must not run, or "". The save files stay shut with --no-save (AppState
 # also starts without them for this script), and Godot's own files stay in the
-# scratch folder land_view_goldens.py made and marked: the user folder must be
-# inside it, wherever the real one is. The headless renderer draws nothing.
+# scratch folder land_view_goldens.py made and marked: the user folder and the
+# shots' folder must be inside it, wherever the real one is. The headless
+# renderer draws nothing.
 # Static, so tests/land_view_capture_test.gd can check every refusal.
 static func refusal(user_args: PackedStringArray, display: String, scratch: String, marked: bool, data_dir: String, fold_case: bool) -> String:
 	if not user_args.has(NO_SAVE_ARG):
@@ -122,6 +131,9 @@ static func refusal(user_args: PackedStringArray, display: String, scratch: Stri
 	var user_dir := _plain_path(data_dir, fold_case)
 	if ".." in root_dir.split("/") or ".." in user_dir.split("/") or not (user_dir + "/").begins_with(root_dir + "/"):
 		return "refusing to run with the user folder (%s) outside the scratch folder (%s)" % [data_dir, scratch]
+	var out_dir := _plain_path(_value(user_args, "out"), fold_case)
+	if ".." in out_dir.split("/") or not out_dir.begins_with(root_dir + "/"):
+		return "refusing to draw outside the scratch folder (%s): --out=<a new folder in it>" % scratch
 	if display == "headless":
 		return "needs a real renderer: the headless one draws nothing"
 	return ""
@@ -161,6 +173,17 @@ static func imported_as_committed(imported: Image, source: Image) -> bool:
 
 
 # In the yard, an hour after it walked there from home, free and awake.
+# Ticks the view as the app does and says whether it asked to be drawn, which
+# only its own tick does. A shot is drawn only then: drawing the view regardless
+# would pass one that had stopped drawing itself in the app.
+static func ticked_into_a_redraw(view, ticks: int, seconds: float) -> bool:
+	var viewport: SubViewport = view.viewport()
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	for _i in ticks:
+		view.tick(seconds)
+	return viewport.render_target_update_mode == SubViewport.UPDATE_ONCE
+
+
 func _profile(now: int) -> Dictionary:
 	var known := {}
 	for id in FOUND:
@@ -186,8 +209,11 @@ func _shot(shot_name: String, spec: Array, layout: Dictionary, frames: Dictionar
 	snapshot["weather"] = {"cover": spec[1], "rain": spec[2]}
 	view.set_snapshot(snapshot)
 	view.set_camera(float(spec[3]), float(spec[4]), float(spec[5]))
-	for _i in TICKS:
-		view.tick(TICK_SECONDS)
+	if not ticked_into_a_redraw(view, TICKS, TICK_SECONDS):
+		push_error("land_view_capture: the view did not ask to be drawn in %d ticks" % TICKS)
+		root.remove_child(view)
+		view.free()
+		return {}
 	# The rain's drops are random and move with real frame time, so a shot keeps
 	# the rainy sky, leaves the drops out and records whether rain was falling.
 	var raining: bool = view.rain_emitting()
@@ -207,7 +233,6 @@ func _shot(shot_name: String, spec: Array, layout: Dictionary, frames: Dictionar
 		# Where it stands now, so land_view_goldens.py can see it moved 1 px.
 		feet = camera.unproject_position(card.global_position)
 	var aim := camera.global_transform
-	view.viewport().render_target_update_mode = SubViewport.UPDATE_ONCE
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var still := camera.global_transform.is_equal_approx(aim)

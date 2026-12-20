@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -75,15 +76,18 @@ def _output(*streams: object) -> str:
     return "".join(s.decode("utf-8", "replace") if isinstance(s, bytes) else s if isinstance(s, str) else "" for s in streams)
 
 
-def run_godot(runner: Runner, godot: str, args: list[str], user_args: list[str]) -> subprocess.CompletedProcess[str]:
+def run_godot(runner: Runner, godot: str, args: list[str], user_args: list[str], shots: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Every Godot launch: --no-save first, and a scratch user folder of its own,
-    marked so the capture can tell it from a real one."""
+    marked so the capture can tell it from a real one. A capture draws into a new
+    folder inside it, copied to `shots` before the scratch folder goes."""
     with tempfile.TemporaryDirectory(prefix="land_view_appdata_", ignore_cleanup_errors=True) as scratch:
         (Path(scratch) / SCRATCH_MARKER).touch()
+        drawn = Path(scratch) / "shots"
+        out = [f"--out={drawn}"] if shots is not None else []
         env = dict(os.environ, **{key: scratch for key in SCRATCH_ENV})
         try:
-            return runner(
-                [godot, *args, "--", NO_SAVE_ARG, f"--scratch={scratch}", *user_args],
+            result = runner(
+                [godot, *args, "--", NO_SAVE_ARG, f"--scratch={scratch}", *out, *user_args],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -96,6 +100,9 @@ def run_godot(runner: Runner, godot: str, args: list[str], user_args: list[str])
             raise GoldenError(f"Godot timed out after {TIMEOUT_SECONDS} s: {args}\n{_output(exc.stdout, exc.stderr)[-1500:]}") from exc
         except OSError as exc:
             raise GoldenError(f"cannot run Godot ({godot}): {exc}") from exc
+        if shots is not None and drawn.is_dir():
+            shutil.copytree(drawn, shots)
+        return result
 
 
 def prepare(runner: Runner, godot: str, project: Path) -> None:
@@ -125,9 +132,9 @@ def shot_names(names: Iterable[Any]) -> list[str]:
 
 
 def capture(runner: Runner, godot: str, project: Path, out: Path, fault: str = "") -> dict[str, Any]:
-    user_args = [f"--out={out}"] + ([f"--fault={fault}"] if fault else [])
+    user_args = [f"--fault={fault}"] if fault else []
     args = ["--path", str(project), "--rendering-driver", "opengl3", "-s", CAPTURE_SCRIPT]
-    result = run_godot(runner, godot, args, user_args)
+    result = run_godot(runner, godot, args, user_args, shots=out)
     lines = [line for line in result.stdout.splitlines() if line.startswith(RESULT_PREFIX)]
     # As in the headless suite, an error line fails it whatever the exit code.
     errors = [line for line in _output(result.stdout, result.stderr).splitlines() if headless_suite.STARTUP_ERROR_PATTERN.search(line)]
@@ -294,49 +301,71 @@ def old_shots(goldens: Path) -> list[str]:
     return shot_names(load_manifest(goldens, "fix the goldens folder before blessing", NO_VERDICT_EXIT)["shots"])
 
 
+def _git(runner: Runner, project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return runner(
+            ["git", "-C", str(project), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise GoldenError(f"cannot run git: {exc}") from exc
+
+
 def committed_head(runner: Runner, project: Path, goldens: Path) -> str:
     """HEAD of the project's checkout, refusing any change in it, the goldens folder
     included, so goldens.json names the commit that rendered them and the sheet's
-    old goldens are the committed ones. A new file is a change whatever its name;
-    only a tracked .import file (Godot's import rewrites some) may differ in its
-    line endings alone."""
+    old goldens are the committed ones. A new file is a change whatever its name,
+    and so is a file git ignores in the goldens folder; only a tracked .import file
+    (Godot's import rewrites some) may differ in its line endings alone. A goldens
+    folder git ignores is refused: nothing in it would show as changed."""
 
     def git(*args: str) -> subprocess.CompletedProcess[str]:
-        try:
-            return runner(
-                ["git", "-C", str(project), *args],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="surrogateescape",
-                check=False,
-                timeout=60,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise GoldenError(f"cannot run git: {exc}") from exc
+        return _git(runner, project, *args)
 
+    inside = goldens.relative_to(project).as_posix()
+    # --no-index: ignored even where a file was added by force.
+    if git("check-ignore", "-q", "--no-index", "--", f"{inside}/{MANIFEST}").returncode == 0:
+        raise GoldenError(f"git ignores {goldens}: bless writes goldens only where git tracks them")
     head = git("rev-parse", "HEAD")
     # -z: names as they are, not quoted.
     changed = git("diff", "--name-only", "-z", "--relative", "HEAD", "--", ".")
     new = git("ls-files", "--others", "--exclude-standard", "-z", "--", ".")
-    if head.returncode != 0 or changed.returncode != 0 or new.returncode != 0:
+    hidden = git("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", f":(literal){inside}")
+    if any(done.returncode != 0 for done in (head, changed, new, hidden)):
         raise GoldenError(f"cannot read the git checkout at {project}")
 
     def line_endings_only(path: str) -> bool:
         return path.endswith(".import") and git("diff", "--quiet", "--ignore-cr-at-eol", "HEAD", "--", f":(literal){path}").returncode == 0
 
-    dirty = [path for path in new.stdout.split("\0") if path]
+    dirty = [path for done in (new, hidden) for path in done.stdout.split("\0") if path]
     dirty += [path for path in changed.stdout.split("\0") if path and not line_endings_only(path)]
-    inside = goldens.relative_to(project).as_posix() + "/"
-    if any(path.startswith(inside) for path in dirty):
+    if any(path.startswith(inside + "/") for path in dirty):
         raise GoldenError(f"{goldens} holds goldens not committed: commit them with the owner's sign-off, or discard them, then bless")
     if dirty:
         raise GoldenError("commit the project first, so goldens.json names what rendered them; changed: " + ", ".join(dirty[:8]))
     return head.stdout.strip()
 
 
+def committed_goldens(runner: Runner, project: Path, goldens: Path, names: Iterable[str]) -> None:
+    """check compares only against goldens as committed: ones blessed or edited
+    since have no sign-off yet."""
+    files = [f":(literal){(goldens / name).relative_to(project).as_posix()}" for name in (MANIFEST, *(f"{shot}.png" for shot in names))]
+    tracked = _git(runner, project, "ls-files", "--error-unmatch", "--", *files)
+    same = _git(runner, project, "diff", "--quiet", "HEAD", "--", *files)
+    if tracked.returncode != 0 or same.returncode != 0:
+        raise GoldenError(f"{goldens} is not the committed goldens: check compares only against goldens committed with the owner's sign-off")
+
+
 def check(*, runner: Runner, godot: str, project: Path, goldens: Path, sheet: Path) -> int:
+    if not goldens.is_relative_to(project):
+        raise GoldenError(f"check compares only against goldens committed in the project: {goldens}")
     manifest = load_manifest(goldens, "bless again, with the owner's sign-off", FAIL_EXIT)
+    committed_goldens(runner, project, goldens, manifest["shots"])
     channel, allowed = manifest["tolerance"]["channel"], manifest["tolerance"]["pixels"]
     prepare(runner, godot, project)
     with tempfile.TemporaryDirectory(prefix="land_view_check_", ignore_cleanup_errors=True) as tmp:
@@ -467,7 +496,8 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run, lock_pa
     try:
         project = args.project.resolve()
         goldens = (args.goldens or project / GOLDENS_IN_PROJECT).resolve()
-        sheet = args.sheet.resolve()
+        # Its folder resolved, not the file: a link there is replaced, not followed.
+        sheet = args.sheet.parent.resolve() / args.sheet.name
         # The sheet is written over: never onto the project or the goldens.
         if sheet.suffix.lower() != ".png" or sheet.is_relative_to(project) or sheet.is_relative_to(goldens):
             raise GoldenError(f"--sheet must be a .png outside the project and the goldens: {sheet}")

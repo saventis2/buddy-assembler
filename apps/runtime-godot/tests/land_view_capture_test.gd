@@ -2,15 +2,16 @@ extends Node
 
 # Row 0a: the land view capture (tools/land_view/capture.gd) refuses to run
 # without --no-save, outside the scratch folder land_view_goldens.py marks, or
-# headless; the app starts without its saves for it; and it draws only card art
-# imported from the committed files. Headless, so this checks those rules;
+# headless, and draws its shots only inside that folder; the app starts without
+# its saves for it; it draws only card art imported from the committed files,
+# and only when the view asks to be drawn. Headless, so this checks those rules;
 # tools/land_view_goldens.py checks the pixels.
 
 const Capture = preload("res://tools/land_view/capture.gd")
 # Any other script run as the main loop: it has no STARTS_WITHOUT_SAVES.
 const NotCapture = preload("res://scripts/land_view.gd")
 
-const ARGS := ["--no-save", "--out=shots"]
+const ARGS := ["--no-save"]
 const TMP := "C:/Users/pip/AppData/Local/Temp/land_view_appdata_x"
 const USER_DIR := TMP + "/Godot/app_userdata/Buddy Runtime"
 
@@ -29,7 +30,7 @@ func _ready() -> void:
 
 
 func _run_all() -> void:
-	_case("needs_no_save", func(): return _expect(["--out=shots"], "Windows", TMP, true, USER_DIR, "without --no-save"))
+	_case("needs_no_save", func(): return _expect([], "Windows", TMP, true, USER_DIR, "without --no-save"))
 	# An empty scratch folder would hold every Linux path ("/" + anything).
 	_case("needs_a_scratch_folder", func(): return _expect(ARGS, "X11", "", true, "/tmp/lv/godot/app_userdata/Buddy Runtime",
 		"without the scratch folder"))
@@ -47,9 +48,14 @@ func _run_all() -> void:
 	_case("refuses_a_way_out_of_it", func(): return _expect(ARGS, "X11", "/tmp/lv", true,
 		"/tmp/lv/../home/pip/.local/share/godot/app_userdata/Buddy Runtime", "outside the scratch folder"))
 	_case("runs_in_a_linux_scratch_folder", func(): return _expect(ARGS, "X11", "/tmp/lv", true, "/tmp/lv/godot/app_userdata/Buddy Runtime", ""))
+	_case("refuses_shots_outside_it", func(): return _expect(ARGS + ["--out=C:/Users/pip/AppData/Roaming/Godot/app_userdata/Buddy Runtime/shots"],
+		"Windows", TMP, true, USER_DIR, "refusing to draw outside the scratch folder"))
+	_case("refuses_a_way_out_for_its_shots", func(): return _expect(ARGS + ["--out=/tmp/lv/../home/pip/shots"], "X11", "/tmp/lv", true,
+		"/tmp/lv/godot/app_userdata/Buddy Runtime", "refusing to draw outside the scratch folder"))
 	_case("the_app_starts_without_saves_for_it", func(): return _test_the_app_starts_without_saves())
 	_case("a_direct_launch_keeps_the_saves_shut", func(): return _test_a_direct_launch_keeps_the_saves_shut())
 	_case("it_draws_only_the_committed_art", func(): return _test_it_draws_only_the_committed_art())
+	_case("it_draws_only_when_the_view_asks", func(): return _test_it_draws_only_when_the_view_asks())
 
 
 func _case(name: String, body: Callable) -> void:
@@ -136,8 +142,31 @@ func _test_it_draws_only_the_committed_art() -> Variant:
 
 
 # null when the refusal says `want` ("" means it must run), else what went wrong.
+# The capture draws a shot only when the view asks to be drawn, which only its
+# own tick does in the app: a view that stopped asking must fail the capture.
+func _test_it_draws_only_when_the_view_asks() -> Variant:
+	var view = Capture.LandView.new()
+	view.live = false
+	view.size = Vector2(64, 40)
+	add_child(view)
+	view.set_snapshot(Capture.LandView.snapshot_from({}, {}, {}, true, Capture.DAY, 0, ""))
+	var asked: bool = Capture.ticked_into_a_redraw(view, Capture.TICKS, Capture.TICK_SECONDS)
+	var unticked: bool = Capture.ticked_into_a_redraw(view, 0, Capture.TICK_SECONDS)
+	remove_child(view)
+	view.free()
+	if not asked:
+		return "the view did not ask to be drawn in %d ticks" % Capture.TICKS
+	if unticked:
+		return "a view that was not ticked passed for one that asked to be drawn"
+	return null
+
+
 func _expect(args: Array, display: String, scratch: String, marked: bool, data_dir: String, want: String) -> Variant:
-	var got: String = Capture.refusal(PackedStringArray(args), display, scratch, marked, data_dir, display == "Windows")
+	var full := args.duplicate()
+	# The shots' folder land_view_goldens.py gives: a new one in the scratch folder.
+	if not args.any(func(arg): return str(arg).begins_with("--out=")):
+		full.append("--out=" + scratch.trim_suffix("\\").trim_suffix("/") + "/shots")
+	var got: String = Capture.refusal(PackedStringArray(full), display, scratch, marked, data_dir, display == "Windows")
 	if want == "" and got != "":
 		return "expected it to run, got %s" % got
 	if want != "" and not got.contains(want):

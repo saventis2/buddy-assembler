@@ -131,6 +131,12 @@ class LandViewGoldensTest(unittest.TestCase):
     def bless(self, fake: FakeGodot, *extra: str, goldens: Path | None = None) -> tuple[int, str, str]:
         return self.run_tool(fake, "bless", "--reason", "first goldens", *extra, goldens=goldens)
 
+    def signed_off(self, fake: FakeGodot, *extra: str) -> None:
+        """A bless the owner signed off on: its goldens committed, as check wants."""
+        code, _out, err = self.bless(fake, *extra)
+        self.assertEqual(code, 0, err)
+        self.commit("goldens, signed off")
+
     def manifest(self) -> dict[str, Any]:
         return dict(json.loads((self.goldens / "goldens.json").read_text(encoding="utf-8")))
 
@@ -149,12 +155,13 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertTrue((self.goldens / ".gdignore").is_file())
         self.assertTrue(self.sheet.is_file())
         self.assertTrue(any("--import" in command for command, _env in fake.calls), "a bless imports the project first")
+        self.commit("goldens, signed off")
         code, out, err = self.run_tool(FakeGodot(), "check")
         self.assertEqual(code, 0, err)
         self.assertIn("PASS (2 shots", out)
 
     def test_a_check_fails_when_the_card_moves(self) -> None:
-        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        self.signed_off(FakeGodot())
         code, _out, err = self.run_tool(FakeGodot(x=31), "check")
         self.assertEqual(code, goldens_tool.FAIL_EXIT)
         self.assertIn("pixels differ", err)
@@ -165,6 +172,7 @@ class LandViewGoldensTest(unittest.TestCase):
         manifest = self.manifest()
         manifest["tolerance"]["pixels"] = 1000
         self.write_manifest(manifest)
+        self.commit("a looser tolerance, signed off")
         code, _out, err = self.run_tool(FakeGodot(), "check")
         self.assertEqual(code, goldens_tool.FAIL_EXIT)
         self.assertIn("misses the card moved 1 px", err)
@@ -177,6 +185,7 @@ class LandViewGoldensTest(unittest.TestCase):
         manifest = self.manifest()
         manifest["tolerance"]["pixels"] = DRIFT - 1
         self.write_manifest(manifest)
+        self.commit("a looser tolerance, signed off")
         code, _out, err = self.run_tool(FakeGodot(speck=True), "check")
         self.assertEqual(code, goldens_tool.FAIL_EXIT)
         self.assertIn("misses the card moved 1 px", err)
@@ -202,6 +211,7 @@ class LandViewGoldensTest(unittest.TestCase):
         manifest = self.manifest()
         manifest["tolerance"]["pixels"] = DRIFT
         self.write_manifest(manifest)
+        self.commit("a looser tolerance, signed off")
         fake = FakeGodot(noise=True)
         fake.renders = 5
         code, _out, err = self.run_tool(fake, "check")
@@ -230,13 +240,13 @@ class LandViewGoldensTest(unittest.TestCase):
             self.assertFalse(self.goldens.exists())
 
     def test_a_check_fails_when_the_rain_changes(self) -> None:
-        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        self.signed_off(FakeGodot())
         code, _out, err = self.run_tool(FakeGodot(raining=True), "check")
         self.assertEqual(code, goldens_tool.FAIL_EXIT)
         self.assertIn("raining", err)
 
     def test_another_machine_is_not_comparable(self) -> None:
-        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        self.signed_off(FakeGodot())
         code, _out, err = self.run_tool(FakeGodot(gpu="Other GPU (Other)"), "check")
         self.assertEqual(code, goldens_tool.NOT_COMPARABLE_EXIT)
         self.assertIn("not comparable", err)
@@ -276,7 +286,7 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
         self.assertIn("bad ['driver']", err)
         self.assertFalse(self.goldens.exists())
-        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        self.signed_off(FakeGodot())
         code, _out, err = self.run_tool(FakeGodot(patch={"shots": {name: f"{name}.png" for name in SHOTS}}), "check")
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
         self.assertIn("not one it could give", err)
@@ -401,6 +411,52 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertEqual(outside.read_bytes(), before)
         self.assertFalse((self.goldens / "noon.png").is_symlink())
 
+    def test_the_sheet_never_writes_through_a_link(self) -> None:
+        outside = self.root / "outside.png"
+        outside.write_bytes(b"someone's picture")
+        link = self.root / "link.png"
+        self._link(link, outside)
+        code, _out, err = self.run_tool(FakeGodot(), "bless", "--reason", "first goldens", sheet=link)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(outside.read_bytes(), b"someone's picture")
+        self.assertFalse(link.is_symlink())
+        self.assertTrue(link.is_file())
+
+    def test_bless_refuses_goldens_git_ignores(self) -> None:
+        (self.project / ".gitignore").write_text("hidden/\n", encoding="utf-8")
+        self.commit("a folder git ignores")
+        code, _out, err = self.bless(FakeGodot(), goldens=self.project / "hidden" / "goldens")
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("git ignores", err)
+        self.assertFalse((self.project / "hidden").exists())
+        # Goldens git hides one by one are not committed either.
+        (self.project / ".gitignore").write_text(f"hidden/\n{Path(GOLDENS).as_posix()}/*.png\n", encoding="utf-8")
+        self.commit("goldens git would hide")
+        self.signed_off(FakeGodot())
+        code, _out, err = self.bless(FakeGodot(x=31))
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("goldens not committed", err)
+
+    def test_a_check_compares_only_against_committed_goldens(self) -> None:
+        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        fake = FakeGodot()
+        code, _out, err = self.run_tool(fake, "check")
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("is not the committed goldens", err)
+        self.assertEqual(fake.captures(), [])
+        self.commit("goldens, signed off")
+        self.assertEqual(self.run_tool(FakeGodot(), "check")[0], 0)
+        # A looser tolerance is a change to the goldens like any other.
+        manifest = self.manifest()
+        manifest["tolerance"]["pixels"] = 5
+        self.write_manifest(manifest)
+        code, _out, err = self.run_tool(FakeGodot(), "check")
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("is not the committed goldens", err)
+        code, _out, err = self.run_tool(FakeGodot(), "check", goldens=self.root / "elsewhere")
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("committed in the project", err)
+
     def test_the_sheet_is_written_through_a_new_file(self) -> None:
         old_partial = self.root / ".sheet.partial.png"
         old_partial.write_bytes(b"someone's file")
@@ -463,6 +519,9 @@ class LandViewGoldensTest(unittest.TestCase):
             assert env is not None
             scratch = env["APPDATA"]
             self.assertEqual(user[1], f"--scratch={scratch}", command)
+            if "-s" in command:
+                # A capture draws into a new folder in it; the tool copies the shots out.
+                self.assertEqual(user[2], f"--out={Path(scratch) / 'shots'}", command)
             for key in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
                 self.assertEqual(env[key], scratch, key)
                 self.assertNotEqual(env[key], os.environ.get(key), key)
@@ -509,7 +568,7 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
 
     def test_another_engine_is_refused(self) -> None:
-        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        self.signed_off(FakeGodot())
         fake = FakeGodot(version="4.2.2.stable.official.15073afe3")
         code, _out, err = self.run_tool(fake, "check")
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
