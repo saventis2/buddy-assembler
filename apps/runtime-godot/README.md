@@ -148,6 +148,48 @@ turn the view, scroll to zoom, click a place to read about it. `"landView3d"`
 The view only draws while its window is open, at most 30 frames a second, and
 has no shadows.
 
+### Land view goldens
+
+Golden images of the 3D view, so a change to how it looks is caught by a
+command, not by eye. Each command takes the machine lock, so one Godot suite or
+capture runs at a time (a blocked run exits 75), and opens a small window, so
+run it with the desktop unlocked:
+
+```powershell
+python apps/runtime-godot/tools/land_view_goldens.py check --godot "C:\path\to\Godot_v4.6.3-stable_win64_console.exe"
+python apps/runtime-godot/tools/land_view_goldens.py bless --godot "C:\path\to\Godot_v4.6.3-stable_win64_console.exe" --reason "why the view changed"
+```
+
+`tools/land_view/capture.gd` renders six shots of the shipped view (noon, dusk,
+night, rain, wide and close) from a made-up buddy: a real renderer, a fixed
+clock, fixed weather and cameras, mouse input off, and the shipped card art,
+which it first checks is imported from the committed files. The rain's drops
+are random, so they are left out and the rainy sky stays. `check` compares the
+shots, whether it rains and where the card stands with the committed
+`tools/land_view/goldens/`, within the recorded tolerance, and writes a diff
+sheet when they differ; goldens blessed or edited since have no sign-off yet,
+so it gives no verdict against them. Every check also renders the card moved one pixel and
+fails unless each shot catches that change on its own, above any noise, so a loosened tolerance
+cannot hide drift. Exit codes: 0 pass, 1 the images fail, 3 not comparable, 4
+no verdict.
+
+The goldens hold only on the machine that blessed them. `goldens.json` records
+the commit, engine, renderer, GPU and driver, and a check anywhere else stops
+as "not comparable". Blessing writes goldens only inside the project, never where git ignores them, and refuses any uncommitted
+change in it, goldens included, renders three times (two renders must match, and the
+one-pixel drift must show above their noise), then writes the goldens in place and a sheet of the
+committed goldens against the new ones, with removed shots marked and each
+image labelled with the start of its sha256. The owner signs off on that sheet
+before the goldens are committed; if they do not, discard the folder's changes
+before blessing again. `--sheet` must be a `.png` outside the project; a link there is
+replaced, not written through. Every
+Godot run is imported fresh and gets `--no-save` and a scratch user folder of
+its own, so neither the save files nor the real user folder is opened: the
+capture refuses to run without them and draws only into a new folder inside
+the scratch one, and the app starts without its saves for it. A shot is drawn
+only when the view asks to be drawn, as in the app, so a view that stopped
+drawing itself fails.
+
 ## Letters
 
 On the land, the main menu has a Letters window: write to your buddy and it

@@ -117,10 +117,19 @@ func _ready() -> void:
 
 
 func _starts_without_saves() -> bool:
-    if OS.get_cmdline_user_args().has(NO_SAVE_ARG):
+    return _starts_without_saves_args(OS.get_cmdline_args(), OS.get_cmdline_user_args(), get_tree().get_script())
+
+
+# Pure, so tests can call it. A script run as the main loop (-s) asks for no
+# saves with `const STARTS_WITHOUT_SAVES := true`, read from the script itself so
+# no spelling of its path gets past (tools/land_view/capture.gd does).
+func _starts_without_saves_args(engine_args: PackedStringArray, user_args: PackedStringArray, main_script: Script = null) -> bool:
+    if user_args.has(NO_SAVE_ARG):
+        return true
+    if main_script != null and main_script.get_script_constant_map().get("STARTS_WITHOUT_SAVES", false) == true:
         return true
     # Opening either simulation scene directly must protect saves just as early.
-    for arg in OS.get_cmdline_args():
+    for arg in engine_args:
         if arg.replace("\\", "/").get_file() in ["SimulateDays.tscn", "LifeSimTest.tscn"]:
             return true
     return false
