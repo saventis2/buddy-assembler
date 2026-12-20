@@ -168,15 +168,15 @@ are random, so they are left out and the rainy sky stays. `check` compares the
 shots, whether it rains and where the card stands with
 `tools/land_view/goldens/`, within the recorded tolerance, and writes a diff
 sheet when they differ. Every check also renders the card moved one pixel and
-fails unless each shot catches that change on its own, so a loosened tolerance
+fails unless each shot catches that change on its own, above any noise, so a loosened tolerance
 cannot hide drift. Exit codes: 0 pass, 1 the images fail, 3 not comparable, 4
 no verdict.
 
 The goldens hold only on the machine that blessed them. `goldens.json` records
 the commit, engine, renderer, GPU and driver, and a check anywhere else stops
-as "not comparable". Blessing refuses any uncommitted change in the project,
-goldens included, renders three times (two renders must match, and the
-one-pixel drift must not), then writes the goldens in place and a sheet of the
+as "not comparable". Blessing writes goldens only inside the project and refuses any uncommitted
+change in it, goldens included, renders three times (two renders must match, and the
+one-pixel drift must show above their noise), then writes the goldens in place and a sheet of the
 committed goldens against the new ones, with removed shots marked and each
 image labelled with the start of its sha256. The owner signs off on that sheet
 before the goldens are committed; if they do not, discard the folder's changes

@@ -42,8 +42,13 @@ func _run_all() -> void:
 	_case("runs_in_the_scratch_folder", func(): return _expect(ARGS, "Windows", TMP, true, USER_DIR, ""))
 	_case("runs_with_it_in_any_case_or_slashes", func(): return _expect(ARGS, "Windows", "c:\\users\\PIP\\AppData\\Local\\Temp\\land_view_appdata_x\\", true,
 		USER_DIR, ""))
+	_case("refuses_a_linux_folder_of_another_case", func(): return _expect(ARGS, "X11", "/tmp/LV", true,
+		"/tmp/lv/godot/app_userdata/Buddy Runtime", "outside the scratch folder"))
+	_case("refuses_a_way_out_of_it", func(): return _expect(ARGS, "X11", "/tmp/lv", true,
+		"/tmp/lv/../home/pip/.local/share/godot/app_userdata/Buddy Runtime", "outside the scratch folder"))
 	_case("runs_in_a_linux_scratch_folder", func(): return _expect(ARGS, "X11", "/tmp/lv", true, "/tmp/lv/godot/app_userdata/Buddy Runtime", ""))
 	_case("the_app_starts_without_saves_for_it", func(): return _test_the_app_starts_without_saves())
+	_case("a_direct_launch_keeps_the_saves_shut", func(): return _test_a_direct_launch_keeps_the_saves_shut())
 	_case("it_draws_only_the_committed_art", func(): return _test_it_draws_only_the_committed_art())
 
 
@@ -74,6 +79,41 @@ func _test_the_app_starts_without_saves() -> Variant:
 	return null
 
 
+# The rows above hand the check a script; this launches the capture as Godot
+# would, without --no-save, and shows the app kept its saves shut: the broken
+# settings.json it would set aside on loading stays as it was.
+func _test_a_direct_launch_keeps_the_saves_shut() -> Variant:
+	var home := DirAccess.create_temp("land_view_launch")
+	if home == null:
+		return "cannot make a scratch folder"
+	var root := home.get_current_dir()
+	var user_dir := root.path_join("Godot/app_userdata/Buddy Runtime" if OS.get_name() == "Windows" else "godot/app_userdata/Buddy Runtime")
+	DirAccess.make_dir_recursive_absolute(user_dir)
+	var settings := FileAccess.open(user_dir.path_join("settings.json"), FileAccess.WRITE)
+	settings.store_string("{not json")
+	settings.close()
+	var keys := ["APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]
+	var before := {}
+	for key in keys:
+		before[key] = OS.get_environment(key) if OS.has_environment(key) else null
+		OS.set_environment(key, root)
+	var output := []
+	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "-s", "res://tools/land_view/capture.gd"], output, true)
+	for key in keys:
+		if before[key] == null:
+			OS.unset_environment(key)
+		else:
+			OS.set_environment(key, before[key])
+	var said := "\n".join(PackedStringArray(output))
+	if not DirAccess.dir_exists_absolute(user_dir.path_join("logs")):
+		return "the launch used another user folder than %s: %s" % [user_dir, said.right(400)]
+	if FileAccess.get_file_as_string(user_dir.path_join("settings.json")) != "{not json" or FileAccess.file_exists(user_dir.path_join("profile.json")):
+		return "the launch opened the saves: %s" % said.right(400)
+	if code == 0 or not said.contains("refusing to run without --no-save"):
+		return "the launch did not refuse (exit %d): %s" % [code, said.right(400)]
+	return null
+
+
 # A failed or stale import must not draw old art: the imported pixels must be
 # the committed file's, after the importer's fix_alpha_border.
 func _test_it_draws_only_the_committed_art() -> Variant:
@@ -97,7 +137,7 @@ func _test_it_draws_only_the_committed_art() -> Variant:
 
 # null when the refusal says `want` ("" means it must run), else what went wrong.
 func _expect(args: Array, display: String, scratch: String, marked: bool, data_dir: String, want: String) -> Variant:
-	var got: String = Capture.refusal(PackedStringArray(args), display, scratch, marked, data_dir)
+	var got: String = Capture.refusal(PackedStringArray(args), display, scratch, marked, data_dir, display == "Windows")
 	if want == "" and got != "":
 		return "expected it to run, got %s" % got
 	if want != "" and not got.contains(want):

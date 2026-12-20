@@ -41,6 +41,9 @@ class FakeGodot:
         )
         self.fault_gpu: str | None = options.get("fault_gpu")
         self.second_gpu: str | None = options.get("second_gpu")
+        self.second_shot: dict[str, Any] = options.get("second_shot", {})
+        self.fault_shot: dict[str, Any] = options.get("fault_shot", {})
+        self.diagnostic: str = options.get("diagnostic", "")
         self.patch: dict[str, Any] = options.get("patch", {})
         self.on_capture: Callable[[int], None] = options.get("on_capture", lambda _index: None)
         self.calls: list[tuple[list[str], dict[str, str] | None]] = []
@@ -71,11 +74,12 @@ class FakeGodot:
             image.save(out / f"{name}.png")
         self.on_capture(self.renders)
         gpu = self.fault_gpu if fault and self.fault_gpu else self.second_gpu if self.renders == 1 and self.second_gpu else self.gpu
+        extra = self.fault_shot if fault else self.second_shot if self.renders == 1 else {}
         self.renders += 1
         feet = [float(self.x if self.stuck_feet else x) + 1.0, 27.0]
-        shots = {name: {"file": f"{name}.png", "card_feet": feet, "raining": self.raining} for name in self.names}
+        shots = {name: {"file": f"{name}.png", "card_feet": feet, "raining": self.raining, **extra} for name in self.names}
         result = {**MACHINE, "gpu": gpu, "fault": fault, "shots": shots, **self.patch}
-        return subprocess.CompletedProcess(command, 0, goldens_tool.RESULT_PREFIX + json.dumps(result) + "\n", "")
+        return subprocess.CompletedProcess(command, 0, goldens_tool.RESULT_PREFIX + json.dumps(result) + "\n", self.diagnostic)
 
     def captures(self) -> list[list[str]]:
         return [command for command, _env in self.calls if "-s" in command]
@@ -95,7 +99,7 @@ class LandViewGoldensTest(unittest.TestCase):
         (self.project / "content" / "x.bif.import").write_bytes(b"[remap]\nimporter=\"bif\"\n")
         (self.project / "content" / "caf\u00e9.png").write_bytes(b"art")
         self.git("init", "-q")
-        for key, value in (("user.name", "test"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false")):
+        for key, value in (("user.name", "test"), ("user.email", "test@example.invalid"), ("core.autocrlf", "false"), ("commit.gpgsign", "false"), ("core.symlinks", "true")):
             self.git("config", key, value)
         self.commit("start")
         self.goldens = self.project / GOLDENS
@@ -166,13 +170,41 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertIn("misses the card moved 1 px", err)
 
     def test_the_drift_is_measured_against_this_run_not_the_golden(self) -> None:
-        # A tolerance just loose enough to miss the drift, and one other pixel that
-        # changed: against the golden the drift would look caught (33 > 32).
+        # One pixel differs from the golden anyway. Against the golden the drift
+        # would count it too and look caught (33 - 1 > 31); against this run's clean
+        # render it shows only 31 pixels above it, too few for a tolerance of 31.
         self.assertEqual(self.bless(FakeGodot())[0], 0)
+        manifest = self.manifest()
+        manifest["tolerance"]["pixels"] = DRIFT - 1
+        self.write_manifest(manifest)
+        code, _out, err = self.run_tool(FakeGodot(speck=True), "check")
+        self.assertEqual(code, goldens_tool.FAIL_EXIT)
+        self.assertIn("misses the card moved 1 px", err)
+
+    def test_noise_cannot_pass_for_the_drift(self) -> None:
+        # Two clean renders differ in 2 noise pixels, and the fault changes the 32
+        # card pixels plus noise: a 32-pixel tolerance would miss the card alone.
+        code, _out, err = self.bless(FakeGodot(noise=True), "--pixels", str(DRIFT))
+        self.assertEqual(code, goldens_tool.FAIL_EXIT)
+        self.assertIn("tighten it", err)
+        self.assertFalse(self.goldens.exists())
+
+    def test_an_error_line_fails_the_capture(self) -> None:
+        code, _out, err = self.bless(FakeGodot(diagnostic="SCRIPT ERROR: Invalid call. Nonexistent function 'x'.\n"))
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("the capture failed", err)
+        self.assertFalse(self.goldens.exists())
+
+    def test_a_check_sees_the_drift_only_above_the_noise(self) -> None:
+        # Noisy renders, a 2-pixel noise in each pair: the card alone (32) is not
+        # above a 32-pixel tolerance, however much the noise adds to the drift.
+        self.assertEqual(self.bless(FakeGodot(noise=True), "--pixels", "2")[0], 0)
         manifest = self.manifest()
         manifest["tolerance"]["pixels"] = DRIFT
         self.write_manifest(manifest)
-        code, _out, err = self.run_tool(FakeGodot(speck=True), "check")
+        fake = FakeGodot(noise=True)
+        fake.renders = 5
+        code, _out, err = self.run_tool(fake, "check")
         self.assertEqual(code, goldens_tool.FAIL_EXIT)
         self.assertIn("misses the card moved 1 px", err)
 
@@ -183,7 +215,15 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertFalse(self.goldens.exists())
 
     def test_the_captures_of_one_run_must_agree(self) -> None:
-        for fake in (FakeGodot(fault_gpu="Other GPU (Other)"), FakeGodot(second_gpu="Other GPU (Other)"), FakeGodot(fault_size=True)):
+        fakes = (
+            FakeGodot(fault_gpu="Other GPU (Other)"),
+            FakeGodot(second_gpu="Other GPU (Other)"),
+            FakeGodot(fault_size=True),
+            FakeGodot(second_shot={"raining": True}),
+            FakeGodot(second_shot={"card_feet": [40.0, 27.0]}),
+            FakeGodot(fault_shot={"raining": True}),
+        )
+        for fake in fakes:
             code, _out, err = self.bless(fake)
             self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT, err)
             self.assertRegex(err, "disagree|another size")
@@ -218,7 +258,12 @@ class LandViewGoldensTest(unittest.TestCase):
     def test_a_bad_manifest_is_no_verdict(self) -> None:
         self.assertEqual(self.bless(FakeGodot())[0], 0)
         text = (self.goldens / "goldens.json").read_text(encoding="utf-8")
-        for broken in (text.replace('"pixels": 0', '"pixels": 1e999'), json.dumps({**self.manifest(), "commit": ""})):
+        rain_as_number, no_file, bad_digest = (json.loads(text) for _ in range(3))
+        rain_as_number["shots"]["noon"]["raining"] = 0
+        del no_file["shots"]["noon"]["file"]
+        bad_digest["shots"]["noon"]["sha256"] = "abc"
+        broken_ones = (text.replace('"pixels": 0', '"pixels": 1e999'), json.dumps({**self.manifest(), "commit": ""}), *map(json.dumps, (rain_as_number, no_file, bad_digest)))
+        for broken in broken_ones:
             (self.goldens / "goldens.json").write_text(broken, encoding="utf-8")
             fake = FakeGodot()
             code, _out, err = self.run_tool(fake, "check")
@@ -259,6 +304,7 @@ class LandViewGoldensTest(unittest.TestCase):
             ("a changed script", lambda: land_view.write_bytes(b"extends Node\nvar x := 2\n")),
             ("a new file", lambda: (self.project / "scripts" / "new.gd").write_bytes(b"extends Node\n")),
             ("line endings in a script", lambda: land_view.write_bytes(b"extends Node\r\nvar x := 1\r\n")),
+            ("a new import file", lambda: (self.project / "content" / "new.png.import").write_bytes(b"[remap]\n")),
             ("a file with an accented name", lambda: (self.project / "content" / "caf\u00e9.png").write_bytes(b"new art")),
         ]
         for label, change in changes:
@@ -287,9 +333,10 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertEqual(self.bless(FakeGodot(x=31))[0], 0)
 
     def test_bless_deletes_only_its_own_old_goldens(self) -> None:
-        stray = self.root / "pictures"
+        stray = self.project / "pictures"
         stray.mkdir()
         (stray / "holiday.png").write_bytes(b"not a golden")
+        self.commit("someone's pictures")
         code, _out, err = self.bless(FakeGodot(), goldens=stray)
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
         self.assertIn("not a goldens folder", err)
@@ -310,7 +357,7 @@ class LandViewGoldensTest(unittest.TestCase):
     def test_bless_refuses_old_goldens_that_are_not_what_they_say(self) -> None:
         self.assertEqual(self.bless(FakeGodot())[0], 0)
         manifest = self.manifest()
-        manifest["shots"]["dusk"] = {**manifest["shots"]["noon"], "file": "dusk.png", "sha256": "0"}
+        manifest["shots"]["dusk"] = {**manifest["shots"]["noon"], "file": "dusk.png", "sha256": "0" * 64}
         self.write_manifest(manifest)
         (self.goldens / "dusk.png").write_bytes(b"someone's picture")
         self.commit("a manifest that claims dusk.png")
@@ -327,6 +374,47 @@ class LandViewGoldensTest(unittest.TestCase):
         self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
         self.assertIn("which no golden owns", err)
         self.assertEqual((self.goldens / "night.png").read_bytes(), b"someone's picture")
+
+    def _link(self, link: Path, target: Path) -> None:
+        try:
+            os.symlink(target, link)
+        except OSError as exc:
+            self.skipTest(f"cannot make links here: {exc}")
+
+    def test_bless_never_writes_through_links(self) -> None:
+        self.assertEqual(self.bless(FakeGodot(names=("noon",)))[0], 0)
+        outside = self.root / "outside.png"
+        self._link(self.goldens / "night.png", outside)
+        self.commit("goldens, and a link where night would go")
+        code, _out, err = self.bless(FakeGodot())
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("which no golden owns", err)
+        self.assertFalse(outside.exists())
+        # A golden that is a link to the right bytes is replaced; what it points at is not.
+        (self.goldens / "night.png").unlink()
+        outside.write_bytes((self.goldens / "noon.png").read_bytes())
+        (self.goldens / "noon.png").unlink()
+        self._link(self.goldens / "noon.png", outside)
+        self.commit("noon is a link now")
+        before = outside.read_bytes()
+        self.assertEqual(self.bless(FakeGodot(x=31, names=("noon",)))[0], 0)
+        self.assertEqual(outside.read_bytes(), before)
+        self.assertFalse((self.goldens / "noon.png").is_symlink())
+
+    def test_the_sheet_is_written_through_a_new_file(self) -> None:
+        old_partial = self.root / ".sheet.partial.png"
+        old_partial.write_bytes(b"someone's file")
+        self.assertEqual(self.bless(FakeGodot())[0], 0)
+        self.assertEqual(old_partial.read_bytes(), b"someone's file")
+        self.assertEqual(sorted(path.name for path in self.root.glob(".sheet*")), [".sheet.partial.png"], "no temporary file is left")
+        with Image.open(self.sheet) as sheet:
+            self.assertEqual(sheet.format, "PNG")
+
+    def test_bless_writes_goldens_only_inside_the_project(self) -> None:
+        code, _out, err = self.bless(FakeGodot(), goldens=self.root / "elsewhere")
+        self.assertEqual(code, goldens_tool.NO_VERDICT_EXIT)
+        self.assertIn("only inside the project", err)
+        self.assertFalse((self.root / "elsewhere").exists())
 
     def test_the_goldens_follow_the_project(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()

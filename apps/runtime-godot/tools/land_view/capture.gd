@@ -70,7 +70,7 @@ func _arg(name: String) -> String:
 func _run() -> void:
 	var scratch := _arg("scratch")
 	var marked := scratch != "" and FileAccess.file_exists(scratch.path_join(SCRATCH_MARKER))
-	var why := refusal(OS.get_cmdline_user_args(), DisplayServer.get_name(), scratch, marked, OS.get_user_data_dir())
+	var why := refusal(OS.get_cmdline_user_args(), DisplayServer.get_name(), scratch, marked, OS.get_user_data_dir(), OS.get_name() in ["Windows", "macOS"])
 	if why != "":
 		push_error("land_view_capture: " + why)
 		quit(2)
@@ -113,13 +113,14 @@ func _run() -> void:
 # scratch folder land_view_goldens.py made and marked: the user folder must be
 # inside it, wherever the real one is. The headless renderer draws nothing.
 # Static, so tests/land_view_capture_test.gd can check every refusal.
-static func refusal(user_args: PackedStringArray, display: String, scratch: String, marked: bool, data_dir: String) -> String:
+static func refusal(user_args: PackedStringArray, display: String, scratch: String, marked: bool, data_dir: String, fold_case: bool) -> String:
 	if not user_args.has(NO_SAVE_ARG):
 		return "refusing to run without %s" % NO_SAVE_ARG
-	var root_dir := scratch.replace("\\", "/").trim_suffix("/").to_lower()
+	var root_dir := _plain_path(scratch, fold_case)
 	if root_dir == "" or not marked:
 		return "refusing to run without the scratch folder land_view_goldens.py makes (--scratch=<folder> holding %s)" % SCRATCH_MARKER
-	if not (data_dir.replace("\\", "/").to_lower() + "/").begins_with(root_dir + "/"):
+	var user_dir := _plain_path(data_dir, fold_case)
+	if ".." in root_dir.split("/") or ".." in user_dir.split("/") or not (user_dir + "/").begins_with(root_dir + "/"):
 		return "refusing to run with the user folder (%s) outside the scratch folder (%s)" % [data_dir, scratch]
 	if display == "headless":
 		return "needs a real renderer: the headless one draws nothing"
@@ -142,6 +143,12 @@ func _card_frames() -> Dictionary:
 # Whether an imported image is the committed PNG, after the importer's own steps
 # for the card art (lossless, fix_alpha_border on): a failed or stale import
 # would otherwise draw old art. Static, so the headless test can check it.
+# Case is folded only where the file system ignores it (Windows, macOS).
+static func _plain_path(path: String, fold_case: bool) -> String:
+	var plain := path.replace("\\", "/").trim_suffix("/")
+	return plain.to_lower() if fold_case else plain
+
+
 static func imported_as_committed(imported: Image, source: Image) -> bool:
 	if imported == null or source == null:
 		return false
