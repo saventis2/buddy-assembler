@@ -117,10 +117,16 @@ func _tick(view: Node, seconds: float, step: float = 0.5) -> void:
 const DAY3 := ["home", "yard", "wood_heap", "big_tree", "patch"]
 
 
-# A frame as the renderer makes one: the body with 10 clear pixels round it.
-func _padded_frame(body: Vector2i) -> Texture2D:
-	var image := Image.create_empty(body.x + 20, body.y + 20, false, Image.FORMAT_RGBA8)
+# A frame as the renderer makes one: the body with 10 clear pixels round it and
+# `below` more under it. A row too faint for the sprite's alpha cut lies 3 px
+# under the feet and another 6 px over the head: the card is not drawn there,
+# so it must neither stand on the one nor count the other in its height.
+func _padded_frame(body: Vector2i, below: int) -> Texture2D:
+	var image := Image.create_empty(body.x + 20, body.y + 20 + below, false, Image.FORMAT_RGBA8)
 	image.fill_rect(Rect2i(Vector2i(10, 10), body), Color(0.9, 0.6, 0.3))
+	var faint := Color(0.2, 0.2, 0.2, 0.3)
+	image.fill_rect(Rect2i(10, 10 + body.y + 3, body.x, 1), faint)
+	image.fill_rect(Rect2i(10, 4, body.x, 1), faint)
 	return ImageTexture.create_from_image(image)
 
 
@@ -139,20 +145,15 @@ func _posed_view(pose: String, frames: Dictionary) -> Node:
 	return view
 
 
-# How far, in metres, the frame's lowest drawn pixel and its pivot's x land from
-# the card's origin, where its shadow is; "" when both are within half a pixel.
-func _feet_error(sprite: Sprite3D, pivot: Vector2) -> String:
+# How far, in metres, the frame's ground contact (the row under its feet, known
+# from how the frame was made) and its pivot's x land from the card's origin,
+# where its shadow is; "" when both are within half a pixel.
+func _feet_error(sprite: Sprite3D, contact: float, pivot: Vector2) -> String:
 	var texture := sprite.texture
-	var image := texture.get_image() if texture != null else null
-	if image == null or image.is_empty():
-		return "the frame's pixels can't be read headless"
-	if image.is_compressed():
-		image.decompress()
-	var used := image.get_used_rect()
 	var w := float(texture.get_width())
 	var h := float(texture.get_height())
 	var px := sprite.pixel_size
-	var feet := (sprite.offset.y + h * 0.5 - float(used.end.y)) * px
+	var feet := (sprite.offset.y + h * 0.5 - contact) * px
 	var x := pivot.x if pivot.x >= 0.0 else w * 0.5
 	if sprite.flip_h:
 		x = w - x
@@ -371,32 +372,67 @@ func _test_card_stands() -> Variant:
 	return ""
 
 
-# Frame anchors for stand, walk, sit and lie: each frame's lowest drawn pixel
-# lands on the card's origin, where its shadow is, under the frame's pivot when
-# it has one. For the pictures that ship with the app (no pivots, 10 clear
-# pixels under the feet) and for frames made like the renderer's (pivots on the
-# pack's floor line, 10 px below the feet, 15 px when walking).
+# Frame anchors for stand, walk, sit and lie: every frame of every pose lands
+# its ground contact on the card's origin, where its shadow is, under the
+# frame's pivot when it has one, and the standing body is CARD_HEIGHT tall.
+# For the pictures that ship with the app (no pivots, 10 clear pixels under the
+# feet) and for frames made like the renderer's: several per pose, each with
+# its own size, clear space and pivot (on the pack's floor line, 10 px below
+# the feet, 15 px when walking), standing played forwards and back.
 func _test_card_on_its_shadow() -> Variant:
-	var bodies := {"idle": Vector2i(30, 60), "wander": Vector2i(34, 56), "sit": Vector2i(32, 46), "sleep": Vector2i(60, 28)}
+	var bodies := {"idle": [Vector2i(30, 60), Vector2i(30, 59), Vector2i(31, 58)],
+		"wander": [Vector2i(34, 56), Vector2i(36, 55), Vector2i(34, 57), Vector2i(35, 56)],
+		"sit": [Vector2i(32, 46), Vector2i(33, 45)], "sleep": [Vector2i(60, 28), Vector2i(61, 27)]}
 	var shipped := {}
 	var made := {}
+	var known := {}  # texture -> [its ground contact row, its pivot]
 	for pose in bodies.keys():
-		shipped[pose] = {"frames": [load("res://content/core_pack/character/%s.png" % pose)],
-			"pivots": [Vector2(-1.0, -1.0)], "seconds": 0.5, "ping_pong": false}
-		var body: Vector2i = bodies[pose]
-		var below := 15.0 if pose == "wander" else 10.0
-		made[pose] = {"frames": [_padded_frame(body)],
-			"pivots": [Vector2(10.0 + body.x * 0.4, 10.0 + body.y + below)], "seconds": 0.5, "ping_pong": false}
+		var picture: Texture2D = load("res://content/core_pack/character/%s.png" % pose)
+		shipped[pose] = {"frames": [picture], "pivots": [Vector2(-1.0, -1.0)], "seconds": 0.5, "ping_pong": false}
+		known[picture] = [float(picture.get_height() - 10), Vector2(-1.0, -1.0)]
+		var floor_below := 15.0 if pose == "wander" else 10.0
+		var frames: Array = []
+		var pivots: Array = []
+		for k in (bodies[pose] as Array).size():
+			var body: Vector2i = bodies[pose][k]
+			var frame := _padded_frame(body, k)
+			var pivot := Vector2(10.0 + body.x * 0.4 + k, 10.0 + body.y + floor_below)
+			frames.append(frame)
+			pivots.append(pivot)
+			known[frame] = [10.0 + body.y, pivot]
+		made[pose] = {"frames": frames, "pivots": pivots, "seconds": 0.25, "ping_pong": pose == "idle"}
+	var standing := {"shipped": float((shipped["idle"]["frames"][0] as Texture2D).get_height() - 20),
+		"made": float((bodies["idle"][0] as Vector2i).y)}
 	for art in [["shipped", shipped], ["made", made]]:
 		var frames: Dictionary = art[1]
 		for pose in bodies.keys():
 			var view := _posed_view(pose, frames)
-			var shown: String = view.card_pose_now()
-			var sprite := view.card_node().get_node("Sprite") as Sprite3D
-			var err := _feet_error(sprite, (frames[pose]["pivots"] as Array)[0])
+			var entry: Dictionary = frames[pose]
+			var count := (entry["frames"] as Array).size()
+			var seen := {}
+			var err := ""
+			for _step in count * 2:
+				var sprite := view.card_node().get_node("Sprite") as Sprite3D
+				var shown: String = view.card_pose_now()
+				if shown != pose:
+					err = "expected the card in '%s', got '%s'" % [pose, shown]
+					break
+				if absf(sprite.pixel_size * float(standing[art[0]]) - LandView.CARD_HEIGHT) > 0.001:
+					err = "the standing body is %.3f m tall, not %.1f" % [sprite.pixel_size * float(standing[art[0]]), LandView.CARD_HEIGHT]
+					break
+				var frame_known: Array = known.get(sprite.texture, [])
+				if frame_known.is_empty():
+					err = "the card shows a frame it was not given"
+					break
+				seen[sprite.texture] = true
+				err = _feet_error(sprite, frame_known[0], frame_known[1])
+				if err != "":
+					err = "frame %d: %s" % [(entry["frames"] as Array).find(sprite.texture), err]
+					break
+				view.tick(float(entry["seconds"]))
+			if err == "" and seen.size() != count:
+				err = "it showed %d of its %d frames" % [seen.size(), count]
 			_drop(view)
-			if shown != pose:
-				return "%s art: expected the card in '%s', got '%s'" % [art[0], pose, shown]
 			if err != "":
 				return "%s art, %s: %s" % [art[0], pose, err]
 	return ""

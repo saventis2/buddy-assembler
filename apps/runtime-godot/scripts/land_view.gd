@@ -1044,7 +1044,7 @@ func _apply_card_frames() -> void:
 		# Scaled by the character itself, not its frame: a frame can carry empty
 		# space round the character. (Pixels unreadable: the frame's height.)
 		var texture: Texture2D = frames[0]
-		var used := _drawn_rect(texture)
+		var used := _drawn_rect(texture, _sprite.alpha_scissor_threshold)
 		var height := float(used.size.y) if used.size.y > 0 else float(texture.get_height())
 		_sprite.pixel_size = CARD_HEIGHT / maxf(1.0, height)
 		# Every frame stands on its lowest drawn pixel. The pictures carry 10 clear
@@ -1055,21 +1055,39 @@ func _apply_card_frames() -> void:
 		for entry_variant in _frames.values():
 			for frame_variant in _arr(_dict(entry_variant).get("frames", [])):
 				if frame_variant is Texture2D:
-					var drawn := _drawn_rect(frame_variant)
+					var drawn := _drawn_rect(frame_variant, _sprite.alpha_scissor_threshold)
 					if drawn.size.y > 0:
 						_feet_rows[frame_variant] = float(drawn.end.y)
 	else:
 		_sprite.pixel_size = 0.02
 
 
-# The part of a frame with any colour in it; empty when its pixels can't be read.
-static func _drawn_rect(texture: Texture2D) -> Rect2i:
+# The rows of a frame the card shows. The sprite leaves out pixels fainter than
+# its alpha cut, so they neither size the card nor stand it. Empty when the
+# frame's pixels can't be read or none of them is shown.
+static func _drawn_rect(texture: Texture2D, cut: float) -> Rect2i:
 	var image := texture.get_image()
 	if image == null or image.is_empty():
 		return Rect2i()
 	if image.is_compressed():
 		image.decompress()
-	return image.get_used_rect()
+	var used := image.get_used_rect()
+	var top := _shown_row(image, used, cut, used.position.y, 1)
+	if top < 0:
+		return Rect2i()
+	var bottom := _shown_row(image, used, cut, used.end.y - 1, -1)
+	return Rect2i(used.position.x, top, used.size.x, bottom + 1 - top)
+
+
+# From row y of used, stepping by step, the first row with a pixel at least cut
+# opaque; -1 when there is none.
+static func _shown_row(image: Image, used: Rect2i, cut: float, y: int, step: int) -> int:
+	while y >= used.position.y and y < used.end.y:
+		for x in range(used.position.x, used.end.x):
+			if image.get_pixel(x, y).a >= cut:
+				return y
+		y += step
+	return -1
 
 
 func _apply_snapshot() -> void:
