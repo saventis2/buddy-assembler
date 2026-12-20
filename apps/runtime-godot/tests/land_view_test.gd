@@ -151,20 +151,27 @@ func _posed_view(pose: String, frames: Dictionary, reverse := false) -> Node:
 
 # How far, in metres, the frame's ground contact (the row under its feet, known
 # from how the frame was made) and its pivot's x land from the card's origin,
-# where its shadow is; "" when both are within half a pixel.
+# with the sprite where it really is in the card; "" when both are within half
+# a pixel, the sprite is centred and upright, and the shadow is at the origin
+# (it lies 0.02 m over it, clear of the ground).
 func _feet_error(sprite: Sprite3D, contact: float, pivot: Vector2) -> String:
+	if not sprite.centered or not sprite.transform.basis.is_equal_approx(Basis.IDENTITY):
+		return "the sprite is not centred and upright in the card, so its offset no longer places the frame"
+	var shadow := sprite.get_parent().get_node("Shadow") as Node3D
+	if shadow.position.length() > 0.03:
+		return "the shadow is %.3f m from the card's origin" % shadow.position.length()
 	var texture := sprite.texture
 	var w := float(texture.get_width())
 	var h := float(texture.get_height())
 	var px := sprite.pixel_size
-	var feet := (sprite.offset.y + h * 0.5 - contact) * px
+	var feet := sprite.position.y + (sprite.offset.y + h * 0.5 - contact) * px
 	var x := pivot.x if pivot.x >= 0.0 else w * 0.5
 	if sprite.flip_h:
 		x = w - x
-	var across := (x - w * 0.5 + sprite.offset.x) * px
+	var across := absf((x - w * 0.5 + sprite.offset.x) * px) + Vector2(sprite.position.x, sprite.position.z).length()
 	if absf(feet) > px * 0.5:
-		return "its lowest drawn pixel is %.3f m (%.1f px) above the card's origin" % [feet, feet / px]
-	if absf(across) > px * 0.5:
+		return "its ground contact is %.3f m (%.1f px) above the card's origin" % [feet, feet / px]
+	if across > px * 0.5:
 		return "its pivot is %.3f m (%.1f px) across from the card's origin" % [across, across / px]
 	return ""
 
@@ -476,24 +483,54 @@ func _order_error(order: Array, count: int, bounce: bool) -> String:
 
 
 # The orbit aims at the middle of the buddy's body on the ground it stands on,
-# on the flat and on the high ground's mound, and stays on it as time passes.
+# on the flat and on the high ground's mound, stays on it as time passes, and
+# follows it: after a walk from the yard up onto the high ground the view is
+# on the body again, in front of the camera.
 func _test_orbit_centres_on_body() -> Variant:
 	var found := DAY3 + ["high_ground"]
 	for where in ["yard", "high_ground"]:
 		var view := _view(_snap(_profile(found, [], where, [_entry(NOW - 3600, where, "tend_home")], NOW + 3600)))
 		for seconds in [0.0, 2.0]:
 			view.tick(seconds)
-			var card: Node3D = view.card_node()
-			var body := card.global_position + Vector3(0.0, LandView.CARD_HEIGHT * 0.5, 0.0)
-			var eye: Transform3D = view.viewport().get_camera_3d().global_transform
-			var ahead := -eye.basis.z
-			var to_body := body - eye.origin
-			var miss := (to_body - ahead * to_body.dot(ahead)).length()
-			var lift := card.global_position.y
-			if miss > 0.01 or (where == "high_ground" and lift < 1.0):
+			var err := _aim_error(view, where == "high_ground")
+			if err != "":
 				_drop(view)
-				return "%s after %.0f s: the orbit aims %.2f m off the middle of the body (the card is %.2f m up)" % [where, seconds, miss, lift]
+				return "%s after %.0f s: %s" % [where, seconds, err]
 		_drop(view)
+	var journal := [_entry(NOW - 3600, "yard", "tend_home")]
+	var walker := _view(_snap(_profile(found, [], "yard", journal, NOW + 600)))
+	walker.tick(0.0)
+	var walk := journal.duplicate(true)
+	walk.append(_entry(NOW + 4, "high_ground", "explore"))
+	walker.set_snapshot(_snap(_profile(found, [], "high_ground", walk, NOW + 900), NOW + 5))
+	var walked := 0.0
+	while walker.card_walking() and walked < 120.0:
+		walker.tick(0.5)
+		walked += 0.5
+	# The view eases after the buddy; 4 s leaves it a few hundredths of a millimetre behind.
+	walker.tick(4.0)
+	var arrived := _aim_error(walker, true)
+	_drop(walker)
+	if walked <= 0.0 or walked >= 120.0:
+		return "the walk up onto the high ground took %.1f s" % walked
+	if arrived != "":
+		return "after walking up onto the high ground: %s" % arrived
+	return ""
+
+
+# "" when the camera looks straight at the middle of the card's body, with the
+# body in front of it, and (on_hill) the card stands up on the high ground.
+func _aim_error(view: Node, on_hill: bool) -> String:
+	var card: Node3D = view.card_node()
+	var body := card.global_position + Vector3(0.0, LandView.CARD_HEIGHT * 0.5, 0.0)
+	var eye: Transform3D = view.viewport().get_camera_3d().global_transform
+	var ahead := -eye.basis.z
+	var to_body := body - eye.origin
+	var miss := (to_body - ahead * to_body.dot(ahead)).length()
+	if to_body.dot(ahead) <= 0.0 or miss > 0.01:
+		return "the orbit aims %.2f m off the middle of the body (%.2f m ahead; the card is %.2f m up)" % [miss, to_body.dot(ahead), card.global_position.y]
+	if on_hill and card.global_position.y < 1.0:
+		return "the card should stand up on the high ground, it is %.2f m up" % card.global_position.y
 	return ""
 
 
