@@ -22,7 +22,7 @@ manifest required by PR-13.
 | Transformation | `tools/importers/export_runtime_character_sprites.py`, which renders each frame with `tools/importers/render_character_frame.py`, face included → a PNG per pose, a sheet per animation and its JSON animation manifest |
 | IP posture | Derived visual output, no raw WZ/NX committed |
 | Notes | Frame anchors extracted from WZ navel metadata; pivots are floor-relative. Consult `docs/product/CONTENT_SCHEMA.md` for coordinate conventions. The face is baked into every picture (`faceMode: embedded`; the runtime has no face overlay). The gift animation (`animations/gift*`) is exported from the same combo with no weapon, so the gift box fits between the hands. |
-| Status | ✅ Approved for V1 shipping |
+| Status | Waiting for the project lead's sign-off on 1.0.1 (1.0.0 was approved for V1 shipping on 2026-04-20) |
 
 ### `character/emotes/` — face overlay frames
 

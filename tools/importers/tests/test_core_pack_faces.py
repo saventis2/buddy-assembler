@@ -7,10 +7,10 @@ desktop alike. These tests follow the pack the way the runtime does (the
 manifest's sprites, the sheets its animation files name, the portable
 fallback's picture), add every other picture in the character folder, and look
 under the brow anchor of each picture that shows the buddy's front for the
-eyes the idle picture shows there, pixel for pixel. Each picture must also be
-the one its render metadata describes: a manifest entry shows its own pose, an
-animation plays its pose's rendered frames in order, and each frame stands on
-the floor line where the render put it. Run with:
+reviewed eyes, pixel for pixel. Each picture must also be the one its render
+metadata describes: a manifest entry shows its own pose, an animation plays its
+pose's rendered frames in order, each a different picture, and each frame
+stands on the floor line where the render put it. Run with:
 
     python -m unittest discover -s tools/importers/tests -v
 """
@@ -23,6 +23,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
@@ -47,8 +48,28 @@ EYE_HALF_WIDTH = 10
 EYE_ROWS = 10
 # An eye's outline: drawn (alpha at least half) and darker than any skin tone.
 DARK = 80
-# A front picture must show, under its brow, at least this many of the idle picture's 32
-# eye pixels. Every shipped picture shows all 32 but the flying pose (31: the axe crosses
+# The reviewed eyes (pack 1.0.1): the eye window as the idle picture shows it, a line per
+# row under the brow and a character per pixel from 10 left of the brow to 10 right, with
+# # for an eye's outline. Kept here rather than read from the pictures under test, so a
+# face that slips in every picture alike is still caught. If the face changes on purpose,
+# copy the new idle picture's window here once the new art is signed off.
+_EYE_WINDOW = """
+.....................
+.....................
+.....................
+.....................
+.....................
+.....................
+...................##
+###.............#####
+####..........######.
+#.####.....######..#.
+"""
+REVIEWED_EYES = frozenset(
+    (x - EYE_HALF_WIDTH, y) for y, row in enumerate(_EYE_WINDOW.split()) for x, cell in enumerate(row) if cell == "#"
+)
+# A front picture must show, under its brow, at least this many of the 32 reviewed eye
+# pixels. Every shipped picture shows all 32 but the flying pose (31: the axe crosses
 # one). Pictures without the face show at most 10, even moved up to 4 px off their
 # metadata, so dark pixels that aren't the eyes, like the axe's outline, don't count.
 MIN_EYE_PIXELS = 28
@@ -70,9 +91,9 @@ def eye_pattern(image: Image.Image, brow: tuple[int, int]) -> set[tuple[int, int
     return found
 
 
-def eyes_shown(image: Image.Image, brow: tuple[int, int], eyes: set[tuple[int, int]]) -> int:
-    """How many of the reference eye pixels are dark under the brow at pixel `brow`."""
-    return len(eyes & eye_pattern(image, brow))
+def eyes_shown(image: Image.Image, brow: tuple[int, int]) -> int:
+    """How many of the reviewed eye pixels are dark under the brow at pixel `brow`."""
+    return len(REVIEWED_EYES & eye_pattern(image, brow))
 
 
 def _file_name(path: str) -> str:
@@ -131,8 +152,9 @@ def _check_pose(path: Path, state: str, problems: list[str]) -> None:
 def _sheet_frames(pack: Path, path: Path, label: str, problems: list[str]) -> list[Picture]:
     """Each frame of the sheet an animation file names, as the runtime crops it, placed by
     that frame's render metadata. The runtime plays the frames in the order listed, so they
-    must be the pose's rendered frames in order, each crop exactly the frame the metadata
-    renders, and each pivot (where the runtime stands the frame) on the floor line."""
+    must be the pose's rendered frames in order, each a different picture, each crop exactly
+    the frame the metadata renders, and each pivot (where the runtime stands the frame) on
+    the floor line."""
     data = json.loads(path.read_text(encoding="utf-8"))
     state = str(data["state"])
     action = POSES.get(state, {}).get("action")
@@ -151,11 +173,16 @@ def _sheet_frames(pack: Path, path: Path, label: str, problems: list[str]) -> li
             f"not its {rendered_count} rendered frames in order"
         )
     pictures: list[Picture] = []
+    first_index_of: dict[tuple[tuple[int, int], bytes], int] = {}
     for frame in data["frames"]:
         index = int(frame["index"])
         name = f"{label} frame {index}"
         x, y, w, h = (int(v) for v in frame["rect"])
         crop = sheet.crop((x, y, x + w, y + h))
+        # Every rendered frame of a pose differs, so a repeat means the animation stalls.
+        same_as = first_index_of.setdefault((crop.size, crop.tobytes()), index)
+        if same_as != index:
+            problems.append(f"{name}: is the same picture as frame {same_as}")
         rendered_png = frames_dir / f"{index:03d}.png"
         rendered_json = frames_dir / f"{index:03d}.json"
         if not rendered_png.is_file() or not rendered_json.is_file():
@@ -235,29 +262,61 @@ def front_pictures(pack: Path, fallback_script: Path = FALLBACK_SCRIPT) -> tuple
     return pictures, problems
 
 
-def reference_eyes(pack: Path) -> set[tuple[int, int]]:
-    """The eyes every front picture must show under its brow: the idle picture's, placed by its
-    render metadata. Empty, so that every picture fails, if the idle picture can't be read."""
-    path = pack / "character" / "idle.png"
-    idle = _still(pack, path, "idle.png", []) if path.is_file() else None
-    return set() if idle is None else eye_pattern(idle[1], idle[2])
-
-
-def _faceless(pictures: list[Picture], eyes: set[tuple[int, int]]) -> list[str]:
-    shown = [(name, eyes_shown(image, brow, eyes)) for name, image, brow in pictures]
-    return [f"{name} ({count} of the idle picture's {len(eyes)} eye pixels)" for name, count in shown if count < MIN_EYE_PIXELS]
+def _faceless(pictures: list[Picture]) -> list[str]:
+    shown = [(name, eyes_shown(image, brow)) for name, image, brow in pictures]
+    return [f"{name} ({count} of the {len(REVIEWED_EYES)} reviewed eye pixels)" for name, count in shown if count < MIN_EYE_PIXELS]
 
 
 def _blank_face(image: Image.Image, brow: tuple[int, int]) -> Image.Image:
-    """The picture with its eye window painted over in the skin just above the brow, as a
-    picture exported without its face looks there."""
+    """The picture with its eye window painted over in its skin, the window's commonest light
+    colour, as a picture exported without its face looks there."""
     blank = image.copy()
-    skin = image.getpixel((brow[0], brow[1] - 2))
-    for y in range(brow[1], brow[1] + EYE_ROWS):
-        for x in range(brow[0] - EYE_HALF_WIDTH, brow[0] + EYE_HALF_WIDTH + 1):
-            if blank.getpixel((x, y))[3] >= 128:
-                blank.putpixel((x, y), skin)
+    drawn = [
+        (x, y)
+        for y in range(max(brow[1], 0), min(brow[1] + EYE_ROWS, image.height))
+        for x in range(max(brow[0] - EYE_HALF_WIDTH, 0), min(brow[0] + EYE_HALF_WIDTH + 1, image.width))
+        if image.getpixel((x, y))[3] >= 128
+    ]
+    skin = Counter(image.getpixel(p) for p in drawn if max(image.getpixel(p)[:3]) >= DARK).most_common(1)[0][0]
+    for p in drawn:
+        blank.putpixel(p, skin)
     return blank
+
+
+def _slip_face(image: Image.Image, brow: tuple[int, int], dx: int, dy: int) -> Image.Image:
+    """The picture with what its eye window shows moved (dx, dy) px, as a face layer drawn
+    off its place looks."""
+    left, top = brow[0] - EYE_HALF_WIDTH, brow[1]
+    window = image.crop((left, top, left + 2 * EYE_HALF_WIDTH + 1, top + EYE_ROWS))
+    slipped = _blank_face(image, brow)
+    slipped.alpha_composite(window, (left + dx, top + dy))
+    return slipped
+
+
+def _slip_file(png: Path, meta_path: Path, dx: int, dy: int) -> Image.Image:
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    bounds = meta["frame_bounds_world"]
+    bx, by = meta["world_anchors"]["brow"]
+    slipped = _slip_face(Image.open(png).convert("RGBA"), (bx - bounds["left"], by - bounds["top"]), dx, dy)
+    slipped.save(png)
+    return slipped
+
+
+def _slip_every_face(pack: Path, dx: int, dy: int) -> None:
+    """Moves the face (dx, dy) px in every picture in the pack: the stills, the rendered
+    frames and the sheets alike, as an exporter that misplaced the face layer would."""
+    character = pack / "character"
+    for png in character.glob("*.png"):
+        _slip_file(png, character / "meta" / f"{png.stem}.json", dx, dy)
+    for anim in (character / "animations").glob("*.json"):
+        data = json.loads(anim.read_text(encoding="utf-8"))
+        sheet_path = _pack_file(pack, str(data["sheet"]), anim.name, [])
+        assert sheet_path is not None
+        sheet = Image.open(sheet_path).convert("RGBA")
+        for frame in data["frames"]:
+            png = anim.parent / str(data["state"]) / "frames" / f"{int(frame['index']):03d}.png"
+            sheet.paste(_slip_file(png, png.with_suffix(".json"), dx, dy), (int(frame["rect"][0]), int(frame["rect"][1])))
+        sheet.save(sheet_path)
 
 
 class CorePackFacesTest(unittest.TestCase):
@@ -269,27 +328,25 @@ class CorePackFacesTest(unittest.TestCase):
             self.assertIn(f"{state} sprite", names, "the land view's fallback card pictures must be checked")
             self.assertIn(f"{state} animation frame 0", names, "the desktop's animations must be checked")
         self.assertGreaterEqual(len(pictures), 41)
-        eyes = reference_eyes(PACK)
-        self.assertGreaterEqual(len(eyes), MIN_EYE_PIXELS, "the idle picture must show its eyes")
+        _, idle, idle_brow = next(p for p in pictures if p[0] == "idle sprite")
+        self.assertEqual(eye_pattern(idle, idle_brow), REVIEWED_EYES, "the idle picture's eyes are not the reviewed ones")
         self.assertEqual(
-            _faceless(pictures, eyes),
+            _faceless(pictures),
             [],
             "these pictures have no eyes under the brow; re-export them with the face baked in "
             "(tools/importers/export_runtime_character_sprites.py does by default)",
         )
 
     def test_a_blank_face_is_caught(self) -> None:
-        eyes = reference_eyes(PACK)
         pictures, _ = front_pictures(PACK)
         name, image, brow = next(p for p in pictures if p[0] == "idle sprite")
-        self.assertGreaterEqual(eyes_shown(image, brow, eyes), MIN_EYE_PIXELS, name)
-        self.assertLess(eyes_shown(_blank_face(image, brow), brow, eyes), MIN_EYE_PIXELS)
+        self.assertGreaterEqual(eyes_shown(image, brow), MIN_EYE_PIXELS, name)
+        self.assertLess(eyes_shown(_blank_face(image, brow), brow), MIN_EYE_PIXELS)
 
     def test_dark_pixels_that_are_not_eyes_do_not_count(self) -> None:
         # Faceless art once passed when something dark crossed the face: moved 3 px, the
         # flying pose's axe gave the window the 28 dark pixels a count asked for. Here a
         # dark stroke crosses a blank face: as many dark pixels as eyes, none of them eyes.
-        eyes = reference_eyes(PACK)
         pictures, _ = front_pictures(PACK)
         _, image, brow = next(p for p in pictures if p[0] == "idle sprite")
         crossed = _blank_face(image, brow)
@@ -298,11 +355,10 @@ class CorePackFacesTest(unittest.TestCase):
             for thick in (0, 1):
                 crossed.putpixel((brow[0] + dx, brow[1] + dy + thick), (20, 20, 20, 255))
         self.assertGreaterEqual(len(eye_pattern(crossed, brow)), MIN_EYE_PIXELS, "the stroke must be as dark as eyes")
-        self.assertLess(eyes_shown(crossed, brow, eyes), MIN_EYE_PIXELS)
+        self.assertLess(eyes_shown(crossed, brow), MIN_EYE_PIXELS)
 
     def test_a_face_drawn_off_its_metadata_is_caught(self) -> None:
         # Moved under its render metadata, a picture's eyes are no longer under its brow.
-        eyes = reference_eyes(PACK)
         pictures, _ = front_pictures(PACK)
         _, image, brow = next(p for p in pictures if p[0] == "wander sprite")
         for sx in range(-4, 5):
@@ -310,7 +366,7 @@ class CorePackFacesTest(unittest.TestCase):
                 if (sx, sy) != (0, 0):
                     moved = Image.new("RGBA", image.size)
                     moved.paste(image, (sx, sy))
-                    self.assertLess(eyes_shown(moved, brow, eyes), MIN_EYE_PIXELS, (sx, sy))
+                    self.assertLess(eyes_shown(moved, brow), MIN_EYE_PIXELS, (sx, sy))
 
 
 class PackReferencesTest(unittest.TestCase):
@@ -334,7 +390,7 @@ class PackReferencesTest(unittest.TestCase):
     def test_the_copy_passes(self) -> None:
         pictures, problems = front_pictures(self.pack)
         self.assertEqual(problems, [])
-        self.assertEqual(_faceless(pictures, reference_eyes(self.pack)), [])
+        self.assertEqual(_faceless(pictures), [])
 
     def test_an_animation_naming_another_sheet_is_caught(self) -> None:
         idle = json.loads((self.pack / "character/animations/idle.json").read_text(encoding="utf-8"))
@@ -382,7 +438,7 @@ class PackReferencesTest(unittest.TestCase):
         script.write_text('const FALLBACK_TEXTURE_PATH := "res://content/core_pack/character/climb.png"\n', encoding="utf-8")
         pictures, problems = front_pictures(self.pack, script)
         self.assertEqual(problems, [])
-        self.assertIn("portable fallback", " ".join(_faceless(pictures, reference_eyes(self.pack))))
+        self.assertIn("portable fallback", " ".join(_faceless(pictures)))
         script.write_text("const SOMETHING_ELSE := 1\n", encoding="utf-8")
         _, problems = front_pictures(self.pack, script)
         self.assertIn("portable_buddy_fallback.gd: no FALLBACK_TEXTURE_PATH", problems)
@@ -404,7 +460,7 @@ class PackReferencesTest(unittest.TestCase):
         self._edit_json("manifest.json", show_the_back)
         pictures, problems = front_pictures(self.pack)
         self.assertEqual(problems, ["idle sprite: climb.png shows ladder frame 0, not the idle pose"])
-        self.assertIn("idle sprite", " ".join(_faceless(pictures, reference_eyes(self.pack))))
+        self.assertIn("idle sprite", " ".join(_faceless(pictures)))
 
     def test_swapped_poses_are_caught(self) -> None:
         # Every face is fine here; only the poses are wrong.
@@ -427,7 +483,7 @@ class PackReferencesTest(unittest.TestCase):
                 "visitor sprite: wander.png shows walk1 frame 0, not the visitor pose",
             ],
         )
-        self.assertEqual(_faceless(pictures, reference_eyes(self.pack)), [])
+        self.assertEqual(_faceless(pictures), [])
 
     def test_frames_played_out_of_order_are_caught(self) -> None:
         frames = json.loads((self.pack / "character/animations/idle.json").read_text(encoding="utf-8"))["frames"]
@@ -513,6 +569,40 @@ class PackReferencesTest(unittest.TestCase):
         self._edit_json("character/animations/idle/frames/001.json", renumber)
         _, problems = front_pictures(self.pack)
         self.assertEqual(problems, ["idle animation frame 1: shows stand1 frame 0, not stand1 frame 1"])
+
+    def test_a_face_slipped_in_every_picture_is_caught(self) -> None:
+        # Codex moved the face 2 px in all 52 pictures, the idle picture included. While the
+        # eyes to look for came from the idle picture, they moved with it and all passed.
+        for dx, dy in ((2, 0), (-1, 0), (0, 1)):
+            with self.subTest(slip=(dx, dy)):
+                pack = Path(self._tmp.name) / f"slipped_{dx}_{dy}"
+                shutil.copytree(self.pack, pack)
+                _slip_every_face(pack, dx, dy)
+                pictures, problems = front_pictures(pack)
+                self.assertEqual(problems, [])
+                self.assertEqual(len(_faceless(pictures)), len(pictures))
+
+    def test_a_frozen_animation_is_caught(self) -> None:
+        # Codex froze the happy animation: frames 1 and 2 replaced by frame 0, in the sheet
+        # and the rendered frames alike, with their metadata kept.
+        anim = self.pack / "character/animations/happy.json"
+        data = json.loads(anim.read_text(encoding="utf-8"))
+        sheet_path = _pack_file(self.pack, str(data["sheet"]), "happy sheet", [])
+        assert sheet_path is not None
+        sheet = Image.open(sheet_path).convert("RGBA")
+        frames_dir = anim.parent / "happy" / "frames"
+        first = Image.open(frames_dir / "000.png").convert("RGBA")
+        for frame in data["frames"][1:3]:
+            x, y, w, h = (int(v) for v in frame["rect"])
+            self.assertEqual((w, h), first.size, "this test needs frames of one size")
+            first.save(frames_dir / f"{int(frame['index']):03d}.png")
+            sheet.paste(first, (x, y))
+        sheet.save(sheet_path)
+        _, problems = front_pictures(self.pack)
+        self.assertEqual(
+            problems,
+            ["happy animation frame 1: is the same picture as frame 0", "happy animation frame 2: is the same picture as frame 0"],
+        )
 
 
 class ExportDefaultsTest(unittest.TestCase):
