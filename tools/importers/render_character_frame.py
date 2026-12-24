@@ -908,9 +908,11 @@ def place_entries(
                 )
 
             if chosen_anchor != "origin_fallback":
-                asset_local_origins[asset_key] = (
-                    top_left[0] + entry.origin[0],
-                    top_left[1] + entry.origin[1],
+                # The asset's first placed part is its root (the body before its arm): a later part
+                # with no shared anchor, like the left hand, is placed from it.
+                asset_local_origins.setdefault(
+                    asset_key,
+                    (top_left[0] + entry.origin[0], top_left[1] + entry.origin[1]),
                 )
 
             z_idx = _entry_z_index(entry)
@@ -952,9 +954,11 @@ def place_entries(
             )
 
         if chosen_anchor != "origin_fallback":
-            asset_local_origins[asset_key] = (
-                top_left[0] + entry.origin[0],
-                top_left[1] + entry.origin[1],
+            # The asset's first placed part is its root (the body before its arm): a later part
+            # with no shared anchor, like the left hand, is placed from it.
+            asset_local_origins.setdefault(
+                asset_key,
+                (top_left[0] + entry.origin[0], top_left[1] + entry.origin[1]),
             )
 
         z_idx = _entry_z_index(entry)
@@ -1054,7 +1058,7 @@ def apply_offhand_visibility_policy(
         if (
             entry.draw.asset_kind == "body"
             and node_name == "lHand"
-            and (ranged_weapon or entry.used_anchor == "asset_origin_inherit")
+            and ranged_weapon
         ):
             removed_node_paths.append("/".join(entry.draw.node_path))
             continue

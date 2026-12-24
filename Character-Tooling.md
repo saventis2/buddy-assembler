@@ -299,8 +299,8 @@ GUI integration:
 - Ranged `alert/heal` hand-face layering:
   - For ranged loadouts, `lHand` on `alert`/`heal` is forced behind face (`z_index > face`) when it uses `handBelowWeapon`, preventing visible hand-over-face overlap artifacts.
 - Off-hand visibility policy (`alert/heal`):
-  - `lHand` is now suppressed when it is effectively orphaned (`used_anchor=asset_origin_inherit`) in `alert/heal`.
-  - For ranged weapon classes (`145/146/147/149`), `lHand` is also suppressed in `alert/heal` to avoid stray face-adjacent off-hand artifacts.
+  - A part with no shared anchor (`used_anchor=asset_origin_inherit`, such as the body's `lHand` with only `handMove`) is placed from its asset's first placed part, so the hand sits on the weapon handle.
+  - For ranged weapon classes (`145/146/147/149`), `lHand` is suppressed in `alert/heal` to avoid stray face-adjacent off-hand artifacts.
   - Policy output is recorded in frame metadata under `offhand_policy.removed_node_paths`.
 - Strict metadata alignment (positioning rewrite):
   - Placement now uses canonical anchor publication from `body` and `head` only.

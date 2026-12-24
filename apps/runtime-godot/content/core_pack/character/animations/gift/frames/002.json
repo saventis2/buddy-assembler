@@ -1,43 +1,47 @@
 {
-  "action": "heal",
+  "action": "alert",
   "frame": 2,
   "base_wz": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz",
   "output_png": "C:\\Users\\GGPC\\buddy-assembler\\_tmp_gift\\character\\animations\\gift\\frames\\002.png",
-  "drawn_layers": 9,
+  "drawn_layers": 12,
   "canvas_size": [
-    64,
-    84
+    68,
+    83
   ],
   "frame_bounds_world": {
-    "left": -35,
-    "top": -54,
-    "right": 32,
+    "left": -39,
+    "top": -53,
+    "right": 29,
     "bottom": 30
   },
   "world_anchors": {
     "brow": [
-      -2,
-      -32
+      -5,
+      -31
     ],
     "earBelowHead": [
-      -15,
-      -18
-    ],
-    "earOverHead": [
-      17,
+      -18,
       -17
     ],
-    "hand": [
-      -17,
+    "earOverHead": [
+      14,
       -16
+    ],
+    "hand": [
+      6,
+      6
+    ],
+    "handMove": [
+      -12,
+      3
     ],
     "navel": [
       0,
       0
     ],
     "neck": [
-      2,
-      -12
+      -1,
+      -11
     ]
   },
   "z_draw_order": "front-last",
@@ -77,19 +81,19 @@
     {
       "asset_kind": "body",
       "part_id": 2000,
-      "requested_action": "heal",
+      "requested_action": "alert",
       "requested_frame": 2,
-      "selected_action": "heal",
+      "selected_action": "alert",
       "selected_frame": 2,
       "selection_mode": "exact_action_exact_frame",
-      "entry_count": 2
+      "entry_count": 4
     },
     {
       "asset_kind": "head",
       "part_id": 12000,
-      "requested_action": "heal",
+      "requested_action": "alert",
       "requested_frame": 2,
-      "selected_action": "heal",
+      "selected_action": "alert",
       "selected_frame": 2,
       "selection_mode": "exact_action_exact_frame",
       "entry_count": 1
@@ -107,9 +111,9 @@
     {
       "asset_kind": "hair",
       "part_id": 30167,
-      "requested_action": "heal",
+      "requested_action": "alert",
       "requested_frame": 2,
-      "selected_action": "heal",
+      "selected_action": "alert",
       "selected_frame": 2,
       "selection_mode": "exact_action_exact_frame",
       "entry_count": 1
@@ -117,9 +121,9 @@
     {
       "asset_kind": "coat",
       "part_id": 1042164,
-      "requested_action": "heal",
+      "requested_action": "alert",
       "requested_frame": 2,
-      "selected_action": "heal",
+      "selected_action": "alert",
       "selected_frame": 2,
       "selection_mode": "exact_action_exact_frame",
       "entry_count": 2
@@ -127,9 +131,9 @@
     {
       "asset_kind": "pants",
       "part_id": 1062085,
-      "requested_action": "heal",
+      "requested_action": "alert",
       "requested_frame": 2,
-      "selected_action": "heal",
+      "selected_action": "alert",
       "selected_frame": 2,
       "selection_mode": "exact_action_exact_frame",
       "entry_count": 1
@@ -137,9 +141,19 @@
     {
       "asset_kind": "shoes",
       "part_id": 1072121,
-      "requested_action": "heal",
+      "requested_action": "alert",
       "requested_frame": 2,
-      "selected_action": "heal",
+      "selected_action": "alert",
+      "selected_frame": 2,
+      "selection_mode": "exact_action_exact_frame",
+      "entry_count": 1
+    },
+    {
+      "asset_kind": "weapon",
+      "part_id": 1312007,
+      "requested_action": "alert",
+      "requested_frame": 2,
+      "selected_action": "alert",
       "selected_frame": 2,
       "selection_mode": "exact_action_exact_frame",
       "entry_count": 1
@@ -182,6 +196,11 @@
       "kind": "shoes",
       "part_id": 1072121,
       "xml": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Shoes\\01072121.img.xml"
+    },
+    {
+      "kind": "weapon",
+      "part_id": 1312007,
+      "xml": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Weapon\\01312007.img.xml"
     }
   ],
   "unresolved": [],
@@ -192,26 +211,26 @@
       "z": "body",
       "z_index": 76,
       "top_left": [
-        -12,
+        -13,
         -11
       ],
       "origin": [
-        18,
+        16,
         31
       ],
       "asset_origin_world": [
-        6,
+        3,
         20
       ],
       "used_anchor": "navel",
       "anchors_local": {
         "navel": [
-          -6,
+          -3,
           -20
         ],
         "neck": [
           -4,
-          -32
+          -31
         ]
       },
       "anchors_world": {
@@ -220,12 +239,12 @@
           0
         ],
         "neck": [
-          2,
-          -12
+          -1,
+          -11
         ]
       },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\swingO2\\0\\body.png",
-      "node_path": "00002000.img/swingO2/0/body"
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\alert\\2\\body.png",
+      "node_path": "00002000.img/alert/2/body"
     },
     {
       "asset_kind": "shoes",
@@ -233,21 +252,21 @@
       "z": "shoesOverPants",
       "z_index": 69,
       "top_left": [
-        -11,
+        -13,
         12
       ],
       "origin": [
-        11,
+        12,
         5
       ],
       "asset_origin_world": [
-        0,
+        -1,
         17
       ],
       "used_anchor": "navel",
       "anchors_local": {
         "navel": [
-          0,
+          1,
           -17
         ]
       },
@@ -257,8 +276,8 @@
           0
         ]
       },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Shoes\\01072121.img\\swingO2\\0\\shoes.png",
-      "node_path": "01072121.img/swingO2/0/shoes"
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Shoes\\01072121.img\\alert\\2\\shoes.png",
+      "node_path": "01072121.img/alert/2/shoes"
     },
     {
       "asset_kind": "pants",
@@ -266,12 +285,12 @@
       "z": "pantsOverShoesBelowMailChest",
       "z_index": 68,
       "top_left": [
-        -6,
-        0
+        -9,
+        1
       ],
       "origin": [
-        6,
-        0
+        9,
+        -1
       ],
       "asset_origin_world": [
         0,
@@ -290,8 +309,8 @@
           0
         ]
       },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Pants\\01062085.img\\swingO2\\0\\pants.png",
-      "node_path": "01062085.img/swingO2/0/pants"
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Pants\\01062085.img\\alert\\2\\pants.png",
+      "node_path": "01062085.img/alert/2/pants"
     },
     {
       "asset_kind": "coat",
@@ -299,12 +318,12 @@
       "z": "mailChest",
       "z_index": 66,
       "top_left": [
-        -6,
-        -11
+        -9,
+        -10
       ],
       "origin": [
-        6,
-        11
+        9,
+        10
       ],
       "asset_origin_world": [
         0,
@@ -323,82 +342,8 @@
           0
         ]
       },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Coat\\01042164.img\\swingO2\\0\\mail.png",
-      "node_path": "01042164.img/swingO2/0/mail"
-    },
-    {
-      "asset_kind": "body",
-      "part_id": 2000,
-      "z": "armBelowHead",
-      "z_index": 60,
-      "top_left": [
-        -22,
-        -19
-      ],
-      "origin": [
-        11,
-        7
-      ],
-      "asset_origin_world": [
-        -11,
-        -12
-      ],
-      "used_anchor": "navel",
-      "anchors_local": {
-        "hand": [
-          -6,
-          -4
-        ],
-        "navel": [
-          11,
-          12
-        ]
-      },
-      "anchors_world": {
-        "hand": [
-          -17,
-          -16
-        ],
-        "navel": [
-          0,
-          0
-        ]
-      },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\swingO2\\0\\arm.png",
-      "node_path": "00002000.img/swingO2/0/arm"
-    },
-    {
-      "asset_kind": "coat",
-      "part_id": 1042164,
-      "z": "mailArmBelowHead",
-      "z_index": 59,
-      "top_left": [
-        -13,
-        -11
-      ],
-      "origin": [
-        5,
-        3
-      ],
-      "asset_origin_world": [
-        -8,
-        -8
-      ],
-      "used_anchor": "navel",
-      "anchors_local": {
-        "navel": [
-          8,
-          8
-        ]
-      },
-      "anchors_world": {
-        "navel": [
-          0,
-          0
-        ]
-      },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Coat\\01042164.img\\swingO2\\0\\mailArm.png",
-      "node_path": "01042164.img/swingO2/0/mailArm"
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Coat\\01042164.img\\alert\\2\\mail.png",
+      "node_path": "01042164.img/alert/2/mail"
     },
     {
       "asset_kind": "head",
@@ -406,16 +351,16 @@
       "z": "head",
       "z_index": 45,
       "top_left": [
-        -17,
-        -44
+        -20,
+        -43
       ],
       "origin": [
         19,
         17
       ],
       "asset_origin_world": [
-        2,
-        -27
+        -1,
+        -26
       ],
       "used_anchor": "neck",
       "anchors_local": {
@@ -438,20 +383,20 @@
       },
       "anchors_world": {
         "brow": [
-          -2,
-          -32
+          -5,
+          -31
         ],
         "earBelowHead": [
-          -15,
-          -18
-        ],
-        "earOverHead": [
-          17,
+          -18,
           -17
         ],
+        "earOverHead": [
+          14,
+          -16
+        ],
         "neck": [
-          2,
-          -12
+          -1,
+          -11
         ]
       },
       "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00012000.img\\front\\head.png",
@@ -463,16 +408,16 @@
       "z": "face",
       "z_index": 42,
       "top_left": [
-        -15,
-        -31
+        -18,
+        -30
       ],
       "origin": [
         13,
         8
       ],
       "asset_origin_world": [
-        -2,
-        -23
+        -5,
+        -22
       ],
       "used_anchor": "brow",
       "anchors_local": {
@@ -483,8 +428,8 @@
       },
       "anchors_world": {
         "brow": [
-          -2,
-          -32
+          -5,
+          -31
         ]
       },
       "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Face\\00020204.img\\love\\1\\face.png",
@@ -496,16 +441,16 @@
       "z": "hair",
       "z_index": 34,
       "top_left": [
-        -16,
-        -44
+        -19,
+        -43
       ],
       "origin": [
         17,
         11
       ],
       "asset_origin_world": [
-        1,
-        -33
+        -2,
+        -32
       ],
       "used_anchor": "brow",
       "anchors_local": {
@@ -516,20 +461,193 @@
       },
       "anchors_world": {
         "brow": [
-          -2,
-          -32
+          -5,
+          -31
         ]
       },
       "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Hair\\00030167.img\\default\\hair.png",
       "node_path": "00030167.img/default/hair"
+    },
+    {
+      "asset_kind": "body",
+      "part_id": 2000,
+      "z": "armOverHair",
+      "z_index": 25,
+      "top_left": [
+        5,
+        -9
+      ],
+      "origin": [
+        6,
+        10
+      ],
+      "asset_origin_world": [
+        11,
+        1
+      ],
+      "used_anchor": "navel",
+      "anchors_local": {
+        "hand": [
+          -5,
+          5
+        ],
+        "navel": [
+          -11,
+          -1
+        ]
+      },
+      "anchors_world": {
+        "hand": [
+          6,
+          6
+        ],
+        "navel": [
+          0,
+          0
+        ]
+      },
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\alert\\2\\arm.png",
+      "node_path": "00002000.img/alert/2/arm"
+    },
+    {
+      "asset_kind": "coat",
+      "part_id": 1042164,
+      "z": "mailArmOverHair",
+      "z_index": 23,
+      "top_left": [
+        5,
+        -10
+      ],
+      "origin": [
+        -5,
+        10
+      ],
+      "asset_origin_world": [
+        0,
+        0
+      ],
+      "used_anchor": "navel",
+      "anchors_local": {
+        "navel": [
+          0,
+          0
+        ]
+      },
+      "anchors_world": {
+        "navel": [
+          0,
+          0
+        ]
+      },
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Coat\\01042164.img\\alert\\2\\mailArm.png",
+      "node_path": "01042164.img/alert/2/mailArm"
+    },
+    {
+      "asset_kind": "body",
+      "part_id": 2000,
+      "z": "handBelowWeapon",
+      "z_index": 20,
+      "top_left": [
+        -12,
+        -2
+      ],
+      "origin": [
+        15,
+        22
+      ],
+      "asset_origin_world": [
+        3,
+        20
+      ],
+      "used_anchor": "asset_origin_inherit",
+      "anchors_local": {
+        "handMove": [
+          -15,
+          -17
+        ]
+      },
+      "anchors_world": {
+        "handMove": [
+          -12,
+          3
+        ]
+      },
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\alert\\2\\lHand.png",
+      "node_path": "00002000.img/alert/2/lHand"
+    },
+    {
+      "asset_kind": "weapon",
+      "part_id": 1312007,
+      "z": "weaponOverHand",
+      "z_index": 16,
+      "top_left": [
+        -29,
+        -12
+      ],
+      "origin": [
+        23,
+        10
+      ],
+      "asset_origin_world": [
+        -6,
+        -2
+      ],
+      "used_anchor": "hand",
+      "anchors_local": {
+        "hand": [
+          12,
+          8
+        ]
+      },
+      "anchors_world": {
+        "hand": [
+          6,
+          6
+        ]
+      },
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Weapon\\01312007.img\\alert\\2\\weapon.png",
+      "node_path": "01312007.img/alert/2/weapon"
+    },
+    {
+      "asset_kind": "body",
+      "part_id": 2000,
+      "z": "handOverHair",
+      "z_index": 15,
+      "top_left": [
+        0,
+        2
+      ],
+      "origin": [
+        4,
+        4
+      ],
+      "asset_origin_world": [
+        4,
+        6
+      ],
+      "used_anchor": "navel",
+      "anchors_local": {
+        "navel": [
+          -4,
+          -6
+        ]
+      },
+      "anchors_world": {
+        "navel": [
+          0,
+          0
+        ]
+      },
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\alert\\2\\rHand.png",
+      "node_path": "00002000.img/alert/2/rHand"
     }
   ],
   "normalized_canvas_offset": {
-    "x": 3,
+    "x": 0,
     "y": 0
   },
   "normalized_canvas_size": [
-    67,
-    84
+    68,
+    83
   ]
 }

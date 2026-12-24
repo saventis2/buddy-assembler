@@ -31,9 +31,9 @@ STATE_CONFIGS: dict[str, dict[str, Any]] = {
     # blink closes its eyes in frame 1; frame 0 still has them open.
     "sleep": {"action": "prone", "key_frame": 0, "loop": True, "face": ("blink", 1)},
     "happy": {"action": "alert", "key_frame": 0, "loop": True, "face": ("smile", 0)},
-    # gift: heal action (both hands raised, palms up) — the gift-box icon
-    # overlay is placed between the hands at runtime.
-    "gift": {"action": "heal", "key_frame": 0, "loop": True, "face": ("love", 1)},
+    # gift: the alert arms, as happy, with heart eyes. The heal swing this used before hid
+    # the weapon behind the buddy in two of its three frames.
+    "gift": {"action": "alert", "key_frame": 0, "loop": True, "face": ("love", 1)},
     "visitor": {"action": "walk1", "key_frame": 1, "loop": True, "face": ("wink", 0)},
     # Phase B additions: real visually-distinct WZ body actions.
     # shoot1 intentionally omitted: the default combo weapon (1312007 wand)
