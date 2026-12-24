@@ -6798,7 +6798,7 @@ func _start_assembler_thread_if_idle() -> void:
             return
         _assembler_thread.wait_to_finish()
         _assembler_thread = null
-    if _assembler_pending_key == "" or _assembler_pending_part_ids.is_empty() or _assembler_draws_left <= 0:
+    if _assembler_pending_key == "" or _assembler_pending_part_ids.is_empty():
         return
     _assembler_draws_left -= 1
     var script_path := _assembler_script_path()

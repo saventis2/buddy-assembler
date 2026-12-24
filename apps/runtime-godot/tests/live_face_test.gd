@@ -41,6 +41,14 @@ class StubbedOverlay extends "res://scripts/buddy_overlay.gd":
     var draws := 0
     # A lasting failure, for every draw while it is set; no renderer is run for these.
     var failing := ""
+    var put_on: Array[String] = []
+
+    # Records every look put on the buddy, however briefly.
+    func _apply_assembled_cache_manifest(manifest: Dictionary, cache_key: String) -> bool:
+        var done := super(manifest, cache_key)
+        if done:
+            put_on.append(cache_key)
+        return done
 
     # Counts the draws, each of which starts the renderer for every frame.
     func _assembler_thread_main(payload: Dictionary) -> Dictionary:
@@ -226,20 +234,24 @@ func _check_only_the_look_last_asked_for_is_put_on(overlay: StubbedOverlay) -> v
     var hair: int = overlay._assembler_default_parts["hair_id"]
     var worn: String = overlay._assembler_active_key
     # Changed, then changed back while the new look is still drawing.
+    overlay.put_on.clear()
+    var before := overlay.draws
     _wear(overlay, hair + 1)
     _wear(overlay, hair)
     await _finish(overlay)
-    if overlay._assembler_active_key != worn:
-        _failures.append("an undone look was put on")
+    if not overlay.put_on.is_empty() or overlay.draws - before != 1:
+        _failures.append("an undone look was put on, or drawing went on: %d draws" % (overlay.draws - before))
     # A look already drawn, picked while another is still drawing.
+    overlay.put_on.clear()
+    before = overlay.draws
     _wear(overlay, hair + 2)
     _wear(overlay, hair + 1)
     var picked: String = overlay._assembler_active_key
     await _finish(overlay)
     if picked == worn:
         _failures.append("the drawn look was not kept for next time")
-    if overlay._assembler_active_key != picked:
-        _failures.append("a look still drawing replaced the one picked after it")
+    if overlay.put_on.size() != 1 or overlay.put_on[0] != picked or overlay.draws - before != 1:
+        _failures.append("a look still drawing replaced the one picked after it: %d put on, %d draws" % [overlay.put_on.size(), overlay.draws - before])
     # Live drawing turned off while a look is still drawing.
     var data: String = overlay._wz_icon_root
     _wear(overlay, hair + 3)
