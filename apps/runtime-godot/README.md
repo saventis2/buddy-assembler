@@ -282,7 +282,9 @@ The export exits with 1, and lists what failed, if any picture or its face can't
 
 Each pose is drawn with its own expression: happy smiles, sleep has its eyes closed, gift has heart
 eyes, visitor winks, and the others show the face's default look. They follow the pack's
-`visual.emotes` map. To change one, change the map and the pose's `face` in `STATE_CONFIGS`
+`visual.emotes` map. Live drawing, from the project folder with the game data, follows the same
+map; `ASSEMBLER_FACE_FRAMES` in `scripts/buddy_overlay.gd` holds the frames that aren't the first.
+To change one, change the map and the pose's `face` in `STATE_CONFIGS`
 (`export_runtime_character_sprites.py`), then export again. To try an expression on one picture,
 use `render_character_frame.py --face-expression smile`.
 
