@@ -1,18 +1,18 @@
 {
-  "blessed_at": "2026-12-20T23:20:34Z",
-  "commit": "33c75145326f7fe0223ab42fe948662ce1e54141",
+  "blessed_at": "2026-12-24T02:15:58Z",
+  "commit": "317814d3bf1e2eeb6856b7acfd0b3a804bb22031",
   "drift_caught": {
-    "close": 884,
-    "dusk": 296,
-    "night": 296,
-    "noon": 296,
-    "rain": 296,
+    "close": 890,
+    "dusk": 299,
+    "night": 299,
+    "noon": 299,
+    "rain": 299,
     "wide": 75
   },
   "driver": "NVIDIA 32.0.16.2124",
   "engine": "4.6.3-stable (official)",
   "gpu": "NVIDIA GeForce RTX 4070 Ti SUPER (NVIDIA)",
-  "reason": "row 1: the card stands on its shadow, and the orbit centres on the buddy's body",
+  "reason": "Row 1a: the fallback card art has its face",
   "renderer": "opengl3/gl_compatibility",
   "shots": {
     "close": {
@@ -22,7 +22,7 @@
       ],
       "file": "close.png",
       "raining": false,
-      "sha256": "e235f6dd75e377a5cea2b9acb1e63aaffe01e9a0af8a91580cb72050ef1f7084"
+      "sha256": "432629f4e92b7680a3a0cf5ebd8400658bdac3fa9963ce3f498b3a43f1e43b47"
     },
     "dusk": {
       "card_feet": [
@@ -31,7 +31,7 @@
       ],
       "file": "dusk.png",
       "raining": false,
-      "sha256": "a5d68b860400baff54699f2d7a76ff0396a0de48ca9ca77731146da7f31e0228"
+      "sha256": "6ec5a3b5141f16c7bc143e737d160d2742cf78baa8065a63d249543bd012d7fb"
     },
     "night": {
       "card_feet": [
@@ -40,7 +40,7 @@
       ],
       "file": "night.png",
       "raining": false,
-      "sha256": "99318cc7ae3376a849346af96debcee4dd021f923de0af6eb4c6e17ee1920123"
+      "sha256": "9b0065448361058435c5064d3d0736cc7a27157164ad13a2ccbdaa1fd7698627"
     },
     "noon": {
       "card_feet": [
@@ -49,7 +49,7 @@
       ],
       "file": "noon.png",
       "raining": false,
-      "sha256": "d62475c37213b1845f4a59a4d7279465b8d5fd51afa697f026b09408efcb2d87"
+      "sha256": "27b32e4983f54bd3e467f422c01e977a49a508ca977e7127e8024a96e6f42de7"
     },
     "rain": {
       "card_feet": [
@@ -58,7 +58,7 @@
       ],
       "file": "rain.png",
       "raining": true,
-      "sha256": "8004ed817dc41889150da78825aaa9899c843cfd0da0d294ff360938561e5db6"
+      "sha256": "faa5e8147f49e183af02de75445b1cc9804d45e14b271a4fe4b766e90d5311cb"
     },
     "wide": {
       "card_feet": [
@@ -67,7 +67,7 @@
       ],
       "file": "wide.png",
       "raining": false,
-      "sha256": "1c21b0772e13c4ebe7d74b6b1be14678d596e5d7e1dad1de5400870510228a69"
+      "sha256": "e4d11bfd6c6af0295c5bd5579401f9863c076324bc9872f70a3f63a1633e65a5"
     }
   },
   "tolerance": {
