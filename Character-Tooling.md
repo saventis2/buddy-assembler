@@ -296,12 +296,9 @@ GUI integration:
 - Ranged weapon alias tightening:
   - For ranged weapon classes (`145/146/147/149`), alias fallback is now intentionally minimal (`stand2->stand1`, `walk2->walk1`, plus conservative `alert` fallback).
   - This avoids cross-family remaps (for example forcing `swingTF`/`stabOF` onto unrelated weapon nodes) that can produce detached or static-looking gun placement.
-- Ranged `alert/heal` hand-face layering:
-  - For ranged loadouts, `lHand` on `alert`/`heal` is forced behind face (`z_index > face`) when it uses `handBelowWeapon`, preventing visible hand-over-face overlap artifacts.
-- Off-hand visibility policy (`alert/heal`):
-  - `lHand` is now suppressed when it is effectively orphaned (`used_anchor=asset_origin_inherit`) in `alert/heal`.
-  - For ranged weapon classes (`145/146/147/149`), `lHand` is also suppressed in `alert/heal` to avoid stray face-adjacent off-hand artifacts.
-  - Policy output is recorded in frame metadata under `offhand_policy.removed_node_paths`.
+- Left hand (`alert/heal`):
+  - A part with no shared anchor (`used_anchor=asset_origin_inherit`, such as the body's `lHand` with only `handMove`) is placed from its asset's first placed part, the body, so the hand sits on the weapon.
+  - It is drawn with every weapon. The rules that hid it or moved it behind the face are gone: they covered for placing it from the arm, which put it on the face.
 - Strict metadata alignment (positioning rewrite):
   - Placement now uses canonical anchor publication from `body` and `head` only.
   - Non-canonical equipment layers (including weapon) no longer publish new global anchors during solve.

@@ -60,7 +60,7 @@ def _parse_faces(drawings: str) -> dict[str, Face]:
     return faces
 
 
-# The reviewed faces (pack 1.0.1): the face window as each pose's pictures show it, drawn as
+# The reviewed faces (pack 1.0.2): the face window as each pose's pictures show it, drawn as
 # face_shown draws it. A * is a pixel that differs between those pictures, where the axe, an
 # arm or the collar passes, so it isn't checked. The poses not drawn here show the standing
 # pose's face. Flying does too, with the axe across it. Kept here rather than read from the
@@ -107,14 +107,14 @@ rr........................r  rr........................r  rr....................
 .#......#.......#..........  .#wwwr.w.#.....#wwwwrrwww.#  .########......#ww####ww#..
 .#.........................  .#wwwwww.#......#wwwwwww.#.  .#.....##.......#wwwwww#...
 ..#........................  ..#wwww.#........#wwwww.#..  ..#..............######....
-#*#...##############.......  #.######..........######...  #.#........................
-*****..#wwwwwww....#.......  *##......#######...........  ?##........................
-******.####rrrrrrrr#.......  **#......#rrrrrr#..........  ??#..........#.............
-*******.###rrrrrrr#.......#  ***#*....#rrrrrr#.........#  **?#.....#####............#
-********.##rrrrr##......##?  ******...#rrrrrr#.......##?  ***?#...................##?
-*******.*..#####......##???  ******#..#rrrrrr#.....##*??  ****?##...............##???
-********#.........######???  *******##.#rrrr#..####****?  *******##.........####?????
-....*****#########.ww..*#??  *********#########********?  *********#########ww.*#****
+#*#...##############.......  #*######..........######...  #.#........................
+*****..#wwwwwww....#.......  *****....#######...........  ?##........................
+******.####rrrrrrrr#.......  ******...#rrrrrr#..........  ??#..........#.............
+*******.###rrrrrrr#.......#  *******..#rrrrrr#.........#  **?#.....#####............#
+********.##rrrrr##......##?  ********.#rrrrrr#.......##?  ***?#...................##?
+*******.*..#####......##???  *******.*#rrrrrr#.....##???  ****?##...............##???
+********#.........######???  ********#.#rrrr#..######???  *******##.........####?????
+....*****#########.ww..*#??  ....*****#########.ww..*#??  *********#########ww.*#****
 """)
 
 # A picture's name in the messages, its pose, the picture and the brow's pixel in it.
@@ -647,7 +647,7 @@ class PackReferencesTest(unittest.TestCase):
             problems,
             [
                 "sleep sprite: sleep.png shows prone frame 0 (default face), not prone frame 0 (blink face 1)",
-                "gift animation frame 2: shows heal frame 2 (default face), not heal frame 2 (love face 1)",
+                "gift animation frame 2: shows alert frame 2 (default face), not alert frame 2 (love face 1)",
             ],
         )
 

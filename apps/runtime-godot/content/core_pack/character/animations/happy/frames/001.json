@@ -3,7 +3,7 @@
   "frame": 1,
   "base_wz": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz",
   "output_png": "C:\\Users\\GGPC\\buddy-assembler\\apps\\runtime-godot\\content\\core_pack\\character\\animations\\happy\\frames\\001.png",
-  "drawn_layers": 11,
+  "drawn_layers": 12,
   "canvas_size": [
     68,
     82
@@ -32,8 +32,8 @@
       5
     ],
     "handMove": [
-      -2,
-      -20
+      -10,
+      0
     ],
     "navel": [
       0,
@@ -71,11 +71,6 @@
       "partial_hair_mask": false,
       "cap_over_hair_z": false
     }
-  },
-  "offhand_policy": {
-    "removed_node_paths": [
-      "00002000.img/alert/1/lHand"
-    ]
   },
   "skill_selection": null,
   "equipment_normalization": [],
@@ -543,6 +538,39 @@
       },
       "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Coat\\01042164.img\\alert\\1\\mailArm.png",
       "node_path": "01042164.img/alert/1/mailArm"
+    },
+    {
+      "asset_kind": "body",
+      "part_id": 2000,
+      "z": "handBelowWeapon",
+      "z_index": 20,
+      "top_left": [
+        -12,
+        -4
+      ],
+      "origin": [
+        15,
+        23
+      ],
+      "asset_origin_world": [
+        3,
+        19
+      ],
+      "used_anchor": "asset_origin_inherit",
+      "anchors_local": {
+        "handMove": [
+          -13,
+          -19
+        ]
+      },
+      "anchors_world": {
+        "handMove": [
+          -10,
+          0
+        ]
+      },
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\00002000.img\\alert\\1\\lHand.png",
+      "node_path": "00002000.img/alert/1/lHand"
     },
     {
       "asset_kind": "weapon",

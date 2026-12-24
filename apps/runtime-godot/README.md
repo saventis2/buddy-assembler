@@ -288,8 +288,3 @@ To change one, change the map and the pose's `face` in `STATE_CONFIGS`
 (`export_runtime_character_sprites.py`), then export again. To try an expression on one picture,
 use `render_character_frame.py --face-expression smile`.
 
-The gift animation (`animations/gift.json`, `gift_sheet.png` and `gift/frames/`) comes from the
-same combo without its weapon, so the gift box fits between the hands. Live drawing leaves the
-weapon out for gift too. To re-export it, run the
-export again with a copy of the combo whose `weapon_id` is empty, and keep only those gift files
-from that run.

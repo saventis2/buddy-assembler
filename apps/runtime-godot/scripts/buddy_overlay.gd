@@ -161,18 +161,16 @@ const ASSEMBLER_STATE_ACTION_MAP := {
     "idle": "stand1",
     "wander": "walk1",
     "happy": "alert",
-    # Both hands raised for the gift box, as in the pack's art.
-    "gift": "heal",
+    "gift": "alert",
     # The buddy walks across the screen in this state, so it needs the walk
     # cycle, not a standing pose.
     "visitor": "walk1",
     "sit": "sit",
     "sleep": "prone",
 }
-# Frames per source action and how long each is held, as in the source data, except
-# that heal's 300, 150 and 350 ms are evened out.
-const ASSEMBLER_ACTION_FRAME_COUNT := {"stand1": 3, "walk1": 4, "alert": 3, "heal": 3, "sit": 1, "prone": 1}
-const ASSEMBLER_ACTION_FRAME_SECONDS := {"stand1": 0.5, "walk1": 0.18, "alert": 0.5, "heal": 0.8 / 3.0}
+# Frames per source action and how long each is held, as in the source data.
+const ASSEMBLER_ACTION_FRAME_COUNT := {"stand1": 3, "walk1": 4, "alert": 3, "sit": 1, "prone": 1}
+const ASSEMBLER_ACTION_FRAME_SECONDS := {"stand1": 0.5, "walk1": 0.18, "alert": 0.5}
 # The frame that shows each face expression, when it isn't the first. It matches the
 # exporter's STATE_CONFIGS: blink's first frame still has open eyes.
 const ASSEMBLER_FACE_FRAMES := {"blink": 1, "love": 1}
@@ -6948,8 +6946,7 @@ func _assembler_render_frame(
     for key_variant in key_to_flag.keys():
         var key := str(key_variant)
         var value := int(part_ids.get(key, -1))
-        # The gift art has no weapon, so that the box fits between the hands.
-        if value <= 0 or (state_id == "gift" and key == "weapon_id"):
+        if value <= 0:
             continue
         args.append(str(key_to_flag.get(key, "")))
         args.append(str(value))
