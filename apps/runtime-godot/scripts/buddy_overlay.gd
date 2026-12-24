@@ -171,6 +171,11 @@ const ASSEMBLER_STATE_ACTION_MAP := {
 # Frames per source action and how long each is held, as in the source data.
 const ASSEMBLER_ACTION_FRAME_COUNT := {"stand1": 3, "walk1": 4, "alert": 3, "sit": 1, "prone": 1}
 const ASSEMBLER_ACTION_FRAME_SECONDS := {"stand1": 0.5, "walk1": 0.18, "alert": 0.5}
+# The frame that shows each face expression, when it isn't the first. It matches the
+# exporter's STATE_CONFIGS: blink's first frame still has open eyes.
+const ASSEMBLER_FACE_FRAMES := {"blink": 1, "love": 1}
+# The renderer's FACE_REFUSED_EXIT: the face can't show the expression asked for.
+const ASSEMBLER_FACE_REFUSED := 3
 # These play forwards then backwards (0 1 2 1 0 ...) rather than looping.
 const ASSEMBLER_PING_PONG_ACTIONS := ["stand1", "alert"]
 # Floor height below the navel anchor; matches floor_world_ref in the pack's
@@ -615,6 +620,7 @@ var _assembler_cache_manifest := {}
 var _assembler_active_key := ""
 var _assembler_pending_key := ""
 var _assembler_pending_part_ids := {}
+var _assembler_pending_faces := {}
 var _assembler_pending_reason := ""
 var _assembler_thread: Thread = null
 var _assembler_thread_result: Dictionary = {}
@@ -6656,8 +6662,13 @@ func _load_assembler_default_parts() -> void:
     _assembler_default_parts = defaults
 
 
+# The live renderer, which only a run from the project folder has. A test stands in its own.
+func _assembler_script_path() -> String:
+    return ProjectSettings.globalize_path(ASSEMBLER_SCRIPT_REL_PATH)
+
+
 func _refresh_assembled_state_overrides(reason: String = "refresh") -> void:
-    var script_path := ProjectSettings.globalize_path(ASSEMBLER_SCRIPT_REL_PATH)
+    var script_path := _assembler_script_path()
     var base_wz := _wz_icon_root.strip_edges()
     if not FileAccess.file_exists(script_path) or base_wz == "" or not DirAccess.dir_exists_absolute(base_wz):
         _assembled_state_texture_overrides.clear()
@@ -6721,7 +6732,8 @@ func _resolve_row_wz_id(row: Dictionary) -> int:
 
 
 func _request_assembled_refresh_for_part_ids(part_ids: Dictionary, reason: String = "refresh") -> void:
-    var key := _assemble_cache_key(part_ids)
+    var faces := _assembler_faces()
+    var key := _assemble_cache_key(part_ids, faces)
     if key == "":
         return
     if key == _assembler_active_key and not _assembled_state_texture_overrides.is_empty():
@@ -6732,11 +6744,28 @@ func _request_assembled_refresh_for_part_ids(part_ids: Dictionary, reason: Strin
             return
     _assembler_pending_key = key
     _assembler_pending_part_ids = part_ids.duplicate(true)
+    _assembler_pending_faces = faces
     _assembler_pending_reason = reason
     _start_assembler_thread_if_idle()
 
 
-func _assemble_cache_key(part_ids: Dictionary) -> String:
+# The face live drawing gives each pose, so that it matches the pack's art:
+# {state: [expression, frame]}. A pose with the default look is left out. Read on the
+# main thread, because loading a pack clears the maps.
+func _assembler_faces() -> Dictionary:
+    var faces := {}
+    for state_variant in ASSEMBLER_STATE_ACTION_MAP.keys():
+        var state_id := str(state_variant)
+        var semantic := str(_state_emote_map.get(state_id, "default")).strip_edges().to_lower()
+        var expression := _face_variant_for_semantic(semantic)
+        # The name comes from the pack and goes onto the renderer's command line: a shell
+        # reads it on Linux and macOS, and one too long stops the renderer starting.
+        if expression != "default" and expression.is_valid_ascii_identifier() and expression.length() <= 64:
+            faces[state_id] = [expression, int(ASSEMBLER_FACE_FRAMES.get(expression, 0))]
+    return faces
+
+
+func _assemble_cache_key(part_ids: Dictionary, faces: Dictionary) -> String:
     var pairs: Array[String] = []
     var keys := part_ids.keys()
     keys.sort_custom(func(a: Variant, b: Variant) -> bool: return str(a) < str(b))
@@ -6744,6 +6773,7 @@ func _assemble_cache_key(part_ids: Dictionary) -> String:
         var key := str(key_variant)
         pairs.append("%s=%d" % [key, int(part_ids.get(key, -1))])
     pairs.append("pack=%s" % _active_pack_id)
+    pairs.append("faces=%s" % JSON.stringify(faces))
     pairs.append("ver=3")
     return String("|".join(pairs)).sha256_text()
 
@@ -6760,13 +6790,14 @@ func _start_assembler_thread_if_idle() -> void:
         _assembler_thread = null
     if _assembler_pending_key == "" or _assembler_pending_part_ids.is_empty():
         return
-    var script_path := ProjectSettings.globalize_path(ASSEMBLER_SCRIPT_REL_PATH)
+    var script_path := _assembler_script_path()
     var base_wz := _wz_icon_root.strip_edges()
     var payload := {
         "script_path": script_path,
         "base_wz": base_wz,
         "cache_key": _assembler_pending_key,
         "part_ids": _assembler_pending_part_ids.duplicate(true),
+        "faces": _assembler_pending_faces.duplicate(true),
         "cache_dir": _assembled_cache_dir_for_key(_assembler_pending_key),
     }
     _assembler_thread_result = {}
@@ -6830,6 +6861,8 @@ func _assembler_thread_main(payload: Dictionary) -> Dictionary:
     var cache_dir := str(payload.get("cache_dir", ""))
     var part_ids_variant = payload.get("part_ids", {})
     var part_ids: Dictionary = part_ids_variant if typeof(part_ids_variant) == TYPE_DICTIONARY else {}
+    var faces_variant = payload.get("faces", {})
+    var faces: Dictionary = faces_variant if typeof(faces_variant) == TYPE_DICTIONARY else {}
     if script_path == "" or base_wz == "" or cache_key == "" or cache_dir == "":
         return {"ok": false, "error": "invalid_payload", "cache_key": cache_key}
     if not DirAccess.dir_exists_absolute(cache_dir):
@@ -6857,7 +6890,8 @@ func _assembler_thread_main(payload: Dictionary) -> Dictionary:
         var frame_rows: Array = []
         for frame_index in range(int(ASSEMBLER_ACTION_FRAME_COUNT.get(action_id, 1))):
             var frame_error := _assembler_render_frame(
-                script_path, base_wz, cache_dir, state_id, action_id, frame_index, part_ids, key_to_flag, frame_rows
+                script_path, base_wz, cache_dir, state_id, action_id, frame_index, part_ids, key_to_flag, frame_rows,
+                faces.get(state_id, [])
             )
             if frame_error != "":
                 return {"ok": false, "error": frame_error, "cache_key": cache_key}
@@ -6876,7 +6910,8 @@ func _assembler_render_frame(
     frame_index: int,
     part_ids: Dictionary,
     key_to_flag: Dictionary,
-    frame_rows: Array
+    frame_rows: Array,
+    face: Array
 ) -> String:
     var output_png := cache_dir.path_join("%s_%d.png" % [state_id, frame_index])
     var output_json := cache_dir.path_join("%s_%d.json" % [state_id, frame_index])
@@ -6901,15 +6936,31 @@ func _assembler_render_frame(
             continue
         args.append(str(key_to_flag.get(key, "")))
         args.append(str(value))
+    var face_args := PackedStringArray()
+    if face.size() == 2:
+        face_args = PackedStringArray(["--face-expression", str(face[0]), "--face-frame", str(int(face[1]))])
     var output_lines: Array = []
-    var exit_code := OS.execute("python", args, output_lines, true)
-    if exit_code != OK:
+    var exit_code := _run_assembler(args + face_args, output_lines)
+    if exit_code == ASSEMBLER_FACE_REFUSED and not face_args.is_empty():
+        # An outfit whose face lacks the expression keeps its default look, rather than
+        # losing live drawing altogether.
+        if frame_index == 0:
+            var reason := "\n".join(output_lines).strip_edges().split("\n")
+            push_warning("buddy: %s drawn without its %s face: %s" % [state_id, str(face[0]), reason[reason.size() - 1]])
         output_lines.clear()
-        exit_code = OS.execute("py", args, output_lines, true)
+        exit_code = _run_assembler(args, output_lines)
     if exit_code != OK:
         return "state:%s frame:%d code:%d details:%s" % [state_id, frame_index, exit_code, "\n".join(output_lines)]
     frame_rows.append({"png": output_png, "json": output_json})
     return ""
+
+
+func _run_assembler(args: PackedStringArray, output_lines: Array) -> int:
+    var exit_code := OS.execute("python", args, output_lines, true)
+    if exit_code != OK and exit_code != ASSEMBLER_FACE_REFUSED:
+        output_lines.clear()
+        exit_code = OS.execute("py", args, output_lines, true)
+    return exit_code
 
 
 func _apply_assembled_cache_manifest(manifest: Dictionary, cache_key: String) -> bool:
@@ -7975,9 +8026,12 @@ func _set_emote_from_semantic(semantic: String, lock_manual: bool = false, lock_
     if lock_manual:
         _manual_emote_until_unix = int(Time.get_unix_time_from_system() + maxf(0.0, lock_seconds))
     _active_emote_semantic = next_semantic
-    _active_face_variant = str(_face_emote_manifest.get(next_semantic, next_semantic))
-    if _active_face_variant == "":
-        _active_face_variant = "default"
+    _active_face_variant = _face_variant_for_semantic(next_semantic)
+
+
+func _face_variant_for_semantic(semantic: String) -> String:
+    var variant := str(_face_emote_manifest.get(semantic, semantic))
+    return "default" if variant == "" else variant
 
 
 func _load_emote_manifest(path_spec: String, pack_id: String) -> Dictionary:
