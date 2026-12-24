@@ -60,7 +60,7 @@ def _parse_faces(drawings: str) -> dict[str, Face]:
     return faces
 
 
-# The reviewed faces (pack 1.0.1): the face window as each pose's pictures show it, drawn as
+# The reviewed faces (pack 1.0.2): the face window as each pose's pictures show it, drawn as
 # face_shown draws it. A * is a pixel that differs between those pictures, where the axe, an
 # arm or the collar passes, so it isn't checked. The poses not drawn here show the standing
 # pose's face. Flying does too, with the axe across it. Kept here rather than read from the

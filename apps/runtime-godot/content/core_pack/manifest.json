@@ -4,7 +4,7 @@
   "runtimeAudience": "user",
   "id": "core-pack",
   "name": "Core Companion Pack",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "companion": {
     "id": "buddy-default",
     "displayName": "Buddy",
