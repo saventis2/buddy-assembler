@@ -257,7 +257,11 @@ class FaceExpressionTests(unittest.TestCase):
         def layers(metadata: dict, face: bool) -> list[dict]:
             return [d for d in metadata["draw_order"] if (d["asset_kind"] == "face") is face]
 
+        def asked(metadata: dict) -> list[dict]:
+            return [row for row in metadata["action_resolution"] if row["asset_kind"] != "face"]
+
         self.assertEqual(layers(smile, face=False), layers(default, face=False))
+        self.assertEqual(asked(smile), asked(default))
         self.assertEqual(
             [(d["node_path"], d["top_left"]) for d in layers(smile, face=True)],
             [("00020000.img/smile/1/face", [-7, -27])],  # where its own brow anchor puts it
@@ -273,9 +277,11 @@ class FaceExpressionTests(unittest.TestCase):
         self.assertLessEqual(set(changed), {colour for _, colour in face.getcolors()})
 
     def test_default_by_name_is_the_default_face(self) -> None:
-        render_fixture(self.out_dir / "unnamed.png")
-        render_fixture(self.out_dir / "named.png", face_expression="default")
+        unnamed = render_fixture(self.out_dir / "unnamed.png")
+        named = render_fixture(self.out_dir / "named.png", face_expression="default")
         self.assertEqual((self.out_dir / "unnamed.png").read_bytes(), (self.out_dir / "named.png").read_bytes())
+        # The metadata too, so naming it changes nothing in an export.
+        self.assertEqual({**named, "output_png": ""}, {**unnamed, "output_png": ""})
 
     def test_a_missing_expression_is_an_error(self) -> None:
         # The renderer's usual fallbacks would draw the nearest frame or the default face.
@@ -284,6 +290,22 @@ class FaceExpressionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"no expression {expression!r} frame {frame}"):
                     render_fixture(self.out_dir / "wrong.png", face_expression=expression, face_frame=frame)
                 self.assertFalse((self.out_dir / "wrong.png").exists())
+
+    def test_a_missing_default_expression_is_an_error(self) -> None:
+        # Codex took the default expression out of the face, and the smile was drawn for it.
+        base_wz = self.out_dir / "no_default"
+        shutil.copytree(FIXTURE_BASE_WZ, base_wz)
+        face_xml = base_wz / "Character" / "Character.wz" / "Face" / "00020000.img.xml"
+        tree = ET.parse(face_xml)
+        default = tree.find("./imgdir[@name='default']")
+        assert default is not None
+        tree.getroot().remove(default)
+        tree.write(face_xml, encoding="utf-8")
+        with mock.patch.object(sys.modules[__name__], "FIXTURE_BASE_WZ", base_wz):
+            with self.assertRaisesRegex(ValueError, "no expression 'default' frame 0"):
+                render_fixture(self.out_dir / "wrong.png", face_expression="default")
+            self.assertFalse((self.out_dir / "wrong.png").exists())
+            render_fixture(self.out_dir / "unnamed.png")  # with none named, it still draws what it finds
 
     def test_an_expression_with_nothing_to_draw_is_an_error(self) -> None:
         for expression, frame, node in (("smile", 1, "smile/1"), ("default", 0, "default")):

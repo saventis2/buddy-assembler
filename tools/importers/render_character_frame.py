@@ -1232,9 +1232,9 @@ def render(
     """Composite one frame of the character and describe it.
 
     `face_expression` and `face_frame` pick the face's expression, such as "smile" frame 0.
-    Without one, or with "default", the face has no node for the body's action and shows
-    its default expression. Naming one, "default" too, makes it an error if the face has
-    nothing to draw for it; without one, that is only listed under "unresolved".
+    Without one, the face shows its expression for the body's action, or its default one
+    when it has none, and anything missing is only listed under "unresolved". Naming one,
+    "default" too, makes it an error if the face can't show exactly that.
     """
     char_root = base_wz / "Character" / "Character.wz"
     equipment_normalization: List[dict] = []
@@ -1326,11 +1326,13 @@ def render(
             continue
         if asset.kind == "face" and face_expression not in (None, "default"):
             entries, sel = asset.build_draw_entries(action=face_expression, frame=face_frame)
-            if sel.get("selection_mode") != "exact_action_exact_frame":
-                # The usual fallbacks would quietly draw another expression.
-                raise ValueError(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
         else:
             entries, sel = asset.build_draw_entries(action=action, frame=frame)
+        if asset.kind == "face" and face_expression is not None:
+            wanted = ("default", None) if face_expression == "default" else (face_expression, face_frame)
+            if (sel["selected_action"], sel["selected_frame"]) != wanted:
+                # The usual fallbacks would quietly draw another expression.
+                raise ValueError(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
         if asset.kind == "head" and entries:
             # Back-facing head nodes (for example head/back) imply face/eyes
             # should not be rendered even if the face asset can fallback.
