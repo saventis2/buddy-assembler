@@ -22,16 +22,19 @@ from wz_shared import (
 )
 
 
+# "face" is the pose's expression and its frame; a pose without one shows the default face.
+# The expressions are the ones the pack's manifest maps to each state (visual.emotes).
 STATE_CONFIGS: dict[str, dict[str, Any]] = {
     "idle": {"action": "stand1", "key_frame": 0, "loop": True},
     "wander": {"action": "walk1", "key_frame": 0, "loop": True},
     "sit": {"action": "sit", "key_frame": 0, "loop": True},
-    "sleep": {"action": "prone", "key_frame": 0, "loop": True},
-    "happy": {"action": "alert", "key_frame": 0, "loop": True},
+    # blink closes its eyes in frame 1; frame 0 still has them open.
+    "sleep": {"action": "prone", "key_frame": 0, "loop": True, "face": ("blink", 1)},
+    "happy": {"action": "alert", "key_frame": 0, "loop": True, "face": ("smile", 0)},
     # gift: heal action (both hands raised, palms up) — the gift-box icon
     # overlay is placed between the hands at runtime.
-    "gift": {"action": "heal", "key_frame": 0, "loop": True},
-    "visitor": {"action": "walk1", "key_frame": 1, "loop": True},
+    "gift": {"action": "heal", "key_frame": 0, "loop": True, "face": ("love", 1)},
+    "visitor": {"action": "walk1", "key_frame": 1, "loop": True, "face": ("wink", 0)},
     # Phase B additions: real visually-distinct WZ body actions.
     # shoot1 intentionally omitted: the default combo weapon (1312007 wand)
     # does not support ranged actions — per the v1 rule, the weapon layer
@@ -192,6 +195,14 @@ def _detect_action_timeline(
         return []
     timeline = build_timeline_from_action_node(action_node, safe_default)
     return timeline[: max(1, int(max_frames))]
+
+
+def _face_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The render() arguments for a pose's expression; none for the default face."""
+    if "face" not in cfg:
+        return {}
+    expression, frame = cfg["face"]
+    return {"face_expression": expression, "face_frame": frame}
 
 
 def _safe_relative(path: Path, root: Path) -> str:
@@ -450,6 +461,7 @@ def main() -> int:
                 output_json=output_json,
                 include_face=bool(args.bake_face),
                 **render_kwargs,
+                **_face_kwargs(cfg),
             )
             generated_static[state] = output_png
             if state == "idle":
@@ -469,7 +481,7 @@ def main() -> int:
                 action=action,
                 loop=bool(cfg.get("loop", True)),
                 base_wz=base_wz,
-                render_kwargs=render_kwargs,
+                render_kwargs={**render_kwargs, **_face_kwargs(cfg)},
                 pack_root=pack_root,
                 anim_dir=anim_dir,
                 default_delay_ms=max(1, int(args.default_delay_ms)),

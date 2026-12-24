@@ -103,11 +103,11 @@
     {
       "asset_kind": "face",
       "part_id": 20204,
-      "requested_action": "heal",
-      "requested_frame": 0,
-      "selected_action": "default",
-      "selected_frame": null,
-      "selection_mode": "fallback_static_node",
+      "requested_action": "love",
+      "requested_frame": 1,
+      "selected_action": "love",
+      "selected_frame": 1,
+      "selection_mode": "exact_action_exact_frame",
       "entry_count": 1
     },
     {
@@ -151,19 +151,8 @@
       "entry_count": 1
     }
   ],
-  "action_fallback_count": 1,
-  "action_fallbacks": [
-    {
-      "asset_kind": "face",
-      "part_id": 20204,
-      "requested_action": "heal",
-      "requested_frame": 0,
-      "selected_action": "default",
-      "selected_frame": null,
-      "selection_mode": "fallback_static_node",
-      "entry_count": 1
-    }
-  ],
+  "action_fallback_count": 0,
+  "action_fallbacks": [],
   "assets_loaded": [
     {
       "kind": "body",
@@ -406,22 +395,22 @@
       "z": "face",
       "z_index": 42,
       "top_left": [
-        -17,
-        -25
+        -18,
+        -30
       ],
       "origin": [
-        12,
-        7
+        13,
+        8
       ],
       "asset_origin_world": [
         -5,
-        -18
+        -22
       ],
       "used_anchor": "brow",
       "anchors_local": {
         "brow": [
           0,
-          -13
+          -9
         ]
       },
       "anchors_world": {
@@ -430,8 +419,8 @@
           -31
         ]
       },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Face\\00020204.img\\default\\face.png",
-      "node_path": "00020204.img/default/face"
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Face\\00020204.img\\love\\1\\face.png",
+      "node_path": "00020204.img/love/1/face"
     },
     {
       "asset_kind": "hair",

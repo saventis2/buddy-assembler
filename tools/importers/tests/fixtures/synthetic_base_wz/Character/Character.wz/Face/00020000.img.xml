@@ -2,7 +2,8 @@
 <!-- SYNTHETIC TEST FIXTURE - not real MapleStory data.
      Face part (id 20000). Like real Face imgs it has no stand1 action node,
      only a static "default" node, so it exercises the renderer's
-     fallback_static_node selection path. Attaches via the brow anchor. -->
+     fallback_static_node selection path. Its other expressions have numbered
+     frames, as "smile" does here. Attaches via the brow anchor. -->
 <imgdir name="00020000.img">
   <imgdir name="info">
     <int name="cash" value="0"/>
@@ -15,5 +16,25 @@
       </imgdir>
       <string name="z" value="face"/>
     </canvas>
+  </imgdir>
+  <imgdir name="smile">
+    <imgdir name="0">
+      <canvas name="face" width="14" height="10">
+        <vector name="origin" x="7" y="5"/>
+        <imgdir name="map">
+          <vector name="brow" x="0" y="-5"/>
+        </imgdir>
+        <string name="z" value="face"/>
+      </canvas>
+    </imgdir>
+    <imgdir name="1">
+      <canvas name="face" width="14" height="10">
+        <vector name="origin" x="7" y="5"/>
+        <imgdir name="map">
+          <vector name="brow" x="0" y="-5"/>
+        </imgdir>
+        <string name="z" value="face"/>
+      </canvas>
+    </imgdir>
   </imgdir>
 </imgdir>

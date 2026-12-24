@@ -103,11 +103,11 @@
     {
       "asset_kind": "face",
       "part_id": 20204,
-      "requested_action": "alert",
-      "requested_frame": 2,
-      "selected_action": "default",
-      "selected_frame": null,
-      "selection_mode": "fallback_static_node",
+      "requested_action": "smile",
+      "requested_frame": 0,
+      "selected_action": "smile",
+      "selected_frame": 0,
+      "selection_mode": "exact_action_exact_frame",
       "entry_count": 1
     },
     {
@@ -161,19 +161,8 @@
       "entry_count": 1
     }
   ],
-  "action_fallback_count": 1,
-  "action_fallbacks": [
-    {
-      "asset_kind": "face",
-      "part_id": 20204,
-      "requested_action": "alert",
-      "requested_frame": 2,
-      "selected_action": "default",
-      "selected_frame": null,
-      "selection_mode": "fallback_static_node",
-      "entry_count": 1
-    }
-  ],
+  "action_fallback_count": 0,
+  "action_fallbacks": [],
   "assets_loaded": [
     {
       "kind": "body",
@@ -422,11 +411,11 @@
       "z_index": 42,
       "top_left": [
         -17,
-        -25
+        -26
       ],
       "origin": [
         12,
-        7
+        8
       ],
       "asset_origin_world": [
         -5,
@@ -445,8 +434,8 @@
           -31
         ]
       },
-      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Face\\00020204.img\\default\\face.png",
-      "node_path": "00020204.img/default/face"
+      "png": "C:\\Users\\GGPC\\OneDrive\\Desktop\\83 complete\\Base.wz\\Character\\Character.wz\\Face\\00020204.img\\smile\\0\\face.png",
+      "node_path": "00020204.img/smile/0/face"
     },
     {
       "asset_kind": "hair",
