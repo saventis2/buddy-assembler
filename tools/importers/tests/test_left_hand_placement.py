@@ -1,32 +1,35 @@
-"""A part with no shared anchor is placed from its asset's first part, and the left hand is
-kept. The numbers are those of body 2000's alert frame: the body and arm share the navel, and
-the left hand has only handMove, which no part placed before it has. Placed from the arm, it
-landed on the face.
+"""The left hand is drawn, and drawn on the body's side of the weapon.
 
-The built-in pictures are checked too: the axe in every pose the game draws it in, and no hand
-left out.
+In the alert pose the left hand shares no anchor with the body: it has only handMove, which no
+part placed before it has. Such a part is placed from its asset's first part, the body. Placed
+from the arm, as it once was, the hand landed on the face, where it was hidden or deleted.
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import shutil
 import sys
+import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from xml.etree import ElementTree
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from export_runtime_character_sprites import STATE_CONFIGS  # noqa: E402
-from render_character_frame import (  # noqa: E402
-    DrawEntry,
-    apply_offhand_visibility_policy,
-    place_entries,
-)
+from render_character_frame import DrawEntry, place_entries, render  # noqa: E402
 
-AXE, BOW = 1312007, 1452000
+FIXTURE = Path(__file__).parent / "fixtures" / "synthetic_base_wz"
 CHARACTER = Path(__file__).resolve().parents[3] / "apps/runtime-godot/content/core_pack/character"
+AXE, BOW = 1312007, 1452000
 # The game has no drawing of the axe for these poses.
-EMPTY_HANDED = {"sit", "climb"}
+NO_AXE = {"sit", "climb"}
+# The poses whose left hand is a drawing of its own; elsewhere it is part of the arm or out of sight.
+LEFT_HAND = {"happy", "gift", "fly"}
 
 
 def _part(node: str, origin: tuple[int, int], anchors: dict[str, tuple[int, int]]) -> DrawEntry:
@@ -41,6 +44,7 @@ def _part(node: str, origin: tuple[int, int], anchors: dict[str, tuple[int, int]
     )
 
 
+# Body 2000's alert frame 1, as in the game data.
 BODY = _part("body", (16, 30), {"navel": (-3, -19), "neck": (-4, -30)})
 ARM = _part("arm", (7, 8), {"navel": (-11, 1), "hand": (-6, 6)})
 L_HAND = _part("lHand", (15, 23), {"handMove": (-13, -19)})
@@ -48,39 +52,106 @@ L_HAND = _part("lHand", (15, 23), {"handMove": (-13, -19)})
 ON_THE_HANDLE = (-12, -4)
 
 
-class LeftHandPlacementTests(unittest.TestCase):
-    def _placed(self, *parts: DrawEntry) -> dict:
+def _drawn(meta: dict, png: str) -> list[dict]:
+    """The parts drawn from pictures named `png`, by the drawing's own record."""
+    return [part for part in meta["draw_order"] if PureWindowsPath(part["png"]).name == png]
+
+
+def _skin_pixels(picture: Path, meta: dict, part: dict) -> int:
+    """How many skin-coloured pixels a picture shows in the 10 by 10 px where `part` was drawn."""
+    x = part["top_left"][0] - meta["frame_bounds_world"]["left"]
+    y = part["top_left"][1] - meta["frame_bounds_world"]["top"]
+    with Image.open(picture) as image:
+        box = image.convert("RGBA").crop((x, y, x + 10, y + 10))
+    pixels = (box.getpixel((i, j)) for i in range(10) for j in range(10))
+    return sum(a == 255 and r > 200 and g > 140 and r > b + 25 for r, g, b, a in pixels)
+
+
+class PlacementTests(unittest.TestCase):
+    def _hand(self, *parts: DrawEntry) -> tuple[tuple[int, int], str]:
         placed, _unresolved, _anchors = place_entries(list(parts), {})
-        return {entry.draw.node_path[-1]: entry for entry in placed}
+        hand = next(entry for entry in placed if entry.draw is L_HAND)
+        return hand.top_left, hand.used_anchor
 
     def test_the_hand_is_placed_from_the_body_not_the_arm(self) -> None:
-        hand = self._placed(BODY, ARM, L_HAND)["lHand"]
-        self.assertEqual((hand.top_left, hand.used_anchor), (ON_THE_HANDLE, "asset_origin_inherit"))
+        self.assertEqual(self._hand(BODY, ARM, L_HAND), (ON_THE_HANDLE, "asset_origin_inherit"))
 
     def test_a_hand_listed_first_waits_for_the_body(self) -> None:
-        self.assertEqual(self._placed(L_HAND, BODY, ARM)["lHand"].top_left, ON_THE_HANDLE)
+        self.assertEqual(self._hand(L_HAND, BODY, ARM), (ON_THE_HANDLE, "asset_origin_inherit"))
 
-    def test_a_melee_weapon_keeps_the_hand_and_a_ranged_one_does_not(self) -> None:
-        entries = list(self._placed(BODY, ARM, L_HAND).values())
-        for action in ("alert", "heal"):
-            kept, report = apply_offhand_visibility_policy(entries, action, AXE)
-            self.assertEqual((kept, report["removed_node_paths"]), (entries, []), action)
-            kept, report = apply_offhand_visibility_policy(entries, action, BOW)
-            self.assertEqual(len(kept), 2, action)
-            self.assertEqual(report["removed_node_paths"], ["00002000.img/alert/1/lHand"], action)
+
+class DrawingTests(unittest.TestCase):
+    """The whole drawing, of the synthetic character given an alert pose with a left hand."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        self.base = self.tmp / "Base.wz"
+        shutil.copytree(FIXTURE, self.base)
+        body = self.base / "Character/Character.wz/00002000.img"
+        shutil.copytree(body / "stand1", body / "alert")
+        shutil.copy(body / "alert/0/arm.png", body / "alert/0/lHand.png")
+        xml = body.with_name("00002000.img.xml")
+        tree = ElementTree.parse(xml)
+        root = tree.getroot()
+        alert = copy.deepcopy(root.find("imgdir[@name='stand1']"))
+        alert.set("name", "alert")
+        frame = alert.find("imgdir")
+        hand = copy.deepcopy(frame.find("canvas[@name='arm']"))
+        hand.set("name", "lHand")
+        hand.find("imgdir/vector").set("name", "handMove")
+        hand.find("string").set("value", "handBelowWeapon")
+        frame.append(hand)
+        root.append(alert)
+        tree.write(xml, encoding="UTF-8")
+
+    def test_the_hand_is_drawn_beside_the_body_whatever_the_weapon(self) -> None:
+        for weapon in (AXE, BOW):
+            with self.subTest(weapon=weapon):
+                meta = render(
+                    base_wz=self.base,
+                    output_png=self.tmp / "drawn.png",
+                    output_json=None,
+                    action="alert",
+                    frame=0,
+                    base_id=2000,
+                    head_id=12000,
+                    face_id=20000,
+                    hair_id=30000,
+                    accessory_id=None,
+                    cap_id=None,
+                    coat_id=None,
+                    longcoat_id=None,
+                    pants_id=None,
+                    shoes_id=None,
+                    glove_id=None,
+                    cape_id=None,
+                    shield_id=None,
+                    weapon_id=weapon,
+                )
+                (body,) = _drawn(meta, "body.png")
+                hands = [part["asset_origin_world"] for part in _drawn(meta, "lHand.png")]
+                self.assertEqual(hands, [body["asset_origin_world"]])
 
 
 class BuiltInPicturesTests(unittest.TestCase):
-    def test_every_pose_holds_the_axe_and_no_hand_is_left_out(self) -> None:
+    def test_every_pose_shows_the_axe_and_its_left_hand(self) -> None:
         for state in STATE_CONFIGS:
             frames = sorted((CHARACTER / "animations" / state / "frames").glob("*.json"))
             self.assertTrue(frames, state)
-            for path in [CHARACTER / "meta" / f"{state}.json", *frames]:
-                meta = json.loads(path.read_text(encoding="utf-8"))
-                drawn = [part["asset_kind"] for part in meta["draw_order"]]
-                with self.subTest(picture=path.relative_to(CHARACTER).as_posix()):
-                    self.assertEqual("weapon" in drawn, state not in EMPTY_HANDED)
-                    self.assertEqual(meta["offhand_policy"]["removed_node_paths"], [])
+            pictures = {CHARACTER / "meta" / f"{state}.json": CHARACTER / f"{state}.png"}
+            pictures.update((path, path.with_suffix(".png")) for path in frames)
+            for record, picture in pictures.items():
+                with self.subTest(picture=picture.relative_to(CHARACTER).as_posix()):
+                    meta = json.loads(record.read_text(encoding="utf-8"))
+                    kinds = [part["asset_kind"] for part in meta["draw_order"]]
+                    self.assertEqual("weapon" in kinds, state not in NO_AXE)
+                    hands = _drawn(meta, "lHand.png")
+                    self.assertEqual(len(hands), int(state in LEFT_HAND))
+                    # The axe handle and the sleeve cover the rest of the hand.
+                    for hand in hands:
+                        self.assertGreaterEqual(_skin_pixels(picture, meta, hand), 6)
 
 
 if __name__ == "__main__":

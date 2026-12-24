@@ -72,9 +72,6 @@
       "cap_over_hair_z": false
     }
   },
-  "offhand_policy": {
-    "removed_node_paths": []
-  },
   "skill_selection": null,
   "equipment_normalization": [],
   "action_resolution": [

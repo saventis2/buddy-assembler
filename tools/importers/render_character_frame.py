@@ -776,10 +776,6 @@ def _is_melee_weapon(part_id: int) -> bool:
     return _weapon_type_code(part_id) in MELEE_WEAPON_TYPE_CODES
 
 
-def _is_ranged_weapon(part_id: int) -> bool:
-    return _weapon_type_code(part_id) in RANGED_WEAPON_TYPE_CODES
-
-
 def place_entries(
     entries: Iterable[DrawEntry],
     z_order: Dict[str, int],
@@ -1009,62 +1005,6 @@ def enforce_cap_over_hair(entries: List[PlacedEntry]) -> List[PlacedEntry]:
     for i, pos in enumerate(hair_cap_positions):
         reordered[pos] = merged[i]
     return reordered
-
-
-def apply_ranged_alert_hand_face_layer_fix(
-    entries: List[PlacedEntry],
-    action: str,
-    weapon_id: Optional[int],
-) -> None:
-    # Narrow fix for ranged alert/heal where left-hand can incorrectly cover
-    # face in composed output.
-    if weapon_id is None or not _is_ranged_weapon(weapon_id):
-        return
-    if action not in {"alert", "heal"}:
-        return
-
-    face_z = None
-    for entry in entries:
-        if entry.draw.asset_kind == "face":
-            face_z = entry.z_index if face_z is None else min(face_z, entry.z_index)
-    if face_z is None:
-        return
-
-    for entry in entries:
-        node_name = entry.draw.node_path[-1] if entry.draw.node_path else ""
-        if entry.draw.asset_kind != "body":
-            continue
-        if node_name != "lHand":
-            continue
-        if entry.draw.z != "handBelowWeapon":
-            continue
-        entry.z_index = max(entry.z_index, face_z + 1)
-
-
-def apply_offhand_visibility_policy(
-    entries: List[PlacedEntry],
-    action: str,
-    weapon_id: Optional[int],
-) -> tuple[List[PlacedEntry], dict]:
-    removed_node_paths: list[str] = []
-    if action not in {"alert", "heal"}:
-        return entries, {"removed_node_paths": removed_node_paths}
-
-    ranged_weapon = weapon_id is not None and _is_ranged_weapon(weapon_id)
-
-    filtered: list[PlacedEntry] = []
-    for entry in entries:
-        node_name = entry.draw.node_path[-1] if entry.draw.node_path else ""
-        if (
-            entry.draw.asset_kind == "body"
-            and node_name == "lHand"
-            and ranged_weapon
-        ):
-            removed_node_paths.append("/".join(entry.draw.node_path))
-            continue
-        filtered.append(entry)
-
-    return filtered, {"removed_node_paths": removed_node_paths}
 
 
 def _info_string(asset: Asset, key: str) -> str:
@@ -1422,8 +1362,6 @@ def render(
     unresolved.extend(missing_xml)
     if face_expression is not None and any("face" in (row.get("kind"), row.get("asset_kind")) for row in unresolved):
         raise FaceRefused(f"face {face_id} has nothing to draw for expression {face_expression!r} frame {face_frame}")
-    placed, offhand_policy = apply_offhand_visibility_policy(placed, action=action, weapon_id=weapon_id)
-    apply_ranged_alert_hand_face_layer_fix(placed, action=action, weapon_id=weapon_id)
 
     # Load images and compute bounds.
     draw_queue = []
@@ -1488,7 +1426,6 @@ def render(
         "world_anchors": {k: [v[0], v[1]] for k, v in sorted(world_anchors.items(), key=lambda kv: kv[0])},
         "z_draw_order": z_draw_order,
         "hair_policy": hair_policy,
-        "offhand_policy": offhand_policy,
         "skill_selection": skill_selection,
         "equipment_normalization": equipment_normalization,
         "action_resolution": action_resolution,
