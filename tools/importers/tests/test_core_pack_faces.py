@@ -688,11 +688,11 @@ class ExporterTest(unittest.TestCase):
         mapped = {state: expressions[emotes["state_map"].get(state, "default")] for state in POSES}
         self.assertEqual({state: pose.get("face", ("default", None))[0] for state, pose in POSES.items()}, mapped)
 
-    def _export(self, happy_face: tuple[str, int], *options: str) -> tuple[int, str, dict[str, str]]:
+    def _export(self, happy_face: tuple[str, int], *options: str, face_id: int = 20000) -> tuple[int, str, dict[str, str]]:
         """Export two poses of the synthetic character, whose face has a two-frame smile: the
         exit code, what it printed and what each picture shows."""
         fixture = Path(__file__).resolve().parent / "fixtures" / "synthetic_base_wz"
-        ids = {"base_id": 2000, "head_id": 12000, "face_id": 20000, "hair_id": 30000, "coat_id": 1040002}
+        ids = {"base_id": 2000, "head_id": 12000, "face_id": face_id, "hair_id": 30000, "coat_id": 1040002}
         poses = {
             "idle": {"action": "stand1", "key_frame": 0},
             "happy": {"action": "stand1", "key_frame": 0, "face": happy_face},
@@ -736,6 +736,13 @@ class ExporterTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("happy: static render failed (face 20000 has no expression 'frown' frame 0)", printed)
                 self.assertNotIn("animations/happy/frames/000.json", shown)
+
+    def test_an_export_without_the_face_fails(self) -> None:
+        # No such face in the game data: no pose may be drawn without one, the standing pose included.
+        code, printed, shown = self._export(("smile", 1), face_id=29999)
+        self.assertEqual(code, 1)
+        self.assertIn("idle: static render failed (face 29999 has nothing to draw for expression 'default' frame 0)", printed)
+        self.assertEqual(shown, {})
 
     def test_an_export_with_a_failed_animation_frame_fails(self) -> None:
         # Only the animations' frames fail here; every still is drawn.

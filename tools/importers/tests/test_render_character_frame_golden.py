@@ -286,27 +286,40 @@ class FaceExpressionTests(unittest.TestCase):
                 self.assertFalse((self.out_dir / "wrong.png").exists())
 
     def test_an_expression_with_nothing_to_draw_is_an_error(self) -> None:
-        # The face is listed, but its picture is missing, or its frame holds none.
-        for broken in ("no picture", "empty frame"):
-            with self.subTest(broken):
-                base_wz = self.out_dir / broken
-                shutil.copytree(FIXTURE_BASE_WZ, base_wz)
-                faces = base_wz / "Character" / "Character.wz" / "Face"
-                if broken == "no picture":
-                    (faces / "00020000.img" / "smile" / "1" / "face.png").unlink()
-                else:
-                    xml = ET.parse(faces / "00020000.img.xml")
-                    frame = xml.getroot().find("./imgdir[@name='smile']/imgdir[@name='1']")
-                    assert frame is not None
-                    frame.clear()
-                    frame.set("name", "1")
-                    xml.write(faces / "00020000.img.xml", encoding="utf-8")
-                with (
-                    mock.patch.object(sys.modules[__name__], "FIXTURE_BASE_WZ", base_wz),
-                    self.assertRaisesRegex(ValueError, "no expression 'smile' frame 1"),
-                ):
-                    render_fixture(self.out_dir / "wrong.png", face_expression="smile", face_frame=1)
-                self.assertFalse((self.out_dir / "wrong.png").exists())
+        for expression, frame, node in (("smile", 1, "smile/1"), ("default", 0, "default")):
+            for broken in ("no picture", "empty node", "no face file"):
+                with self.subTest(expression=expression, broken=broken):
+                    base_wz = self.out_dir / f"{expression}, {broken}"
+                    shutil.copytree(FIXTURE_BASE_WZ, base_wz)
+                    faces = base_wz / "Character" / "Character.wz" / "Face"
+                    face_xml = faces / "00020000.img.xml"
+                    if broken == "no picture":
+                        (faces / "00020000.img" / node / "face.png").unlink()
+                    elif broken == "no face file":
+                        face_xml.unlink()
+                    else:
+                        tree = ET.parse(face_xml)
+                        found = tree.find("./" + "/".join(f"imgdir[@name='{name}']" for name in node.split("/")))
+                        assert found is not None
+                        for child in list(found):
+                            found.remove(child)
+                        tree.write(face_xml, encoding="utf-8")
+                    with mock.patch.object(sys.modules[__name__], "FIXTURE_BASE_WZ", base_wz):
+                        with self.assertRaisesRegex(ValueError, f"nothing to draw for expression '{expression}' frame {frame}"):
+                            render_fixture(self.out_dir / "wrong.png", face_expression=expression, face_frame=frame)
+                        self.assertFalse((self.out_dir / "wrong.png").exists())
+                        if expression == "default":
+                            # With none named, as the desktop buddy is drawn, it's only listed.
+                            listed = render_fixture(base_wz / "listed.png")["unresolved"]
+                            self.assertEqual([row.get("kind") or row.get("asset_kind") for row in listed], ["face"])
+                            self.assertTrue((base_wz / "listed.png").exists())
+
+    def test_only_the_face_is_required(self) -> None:
+        # An outfit with another part missing is still drawn, with that part listed.
+        with mock.patch.dict(COMBO, coat_id=1049999):
+            listed = render_fixture(self.out_dir / "no_coat.png", face_expression="smile")["unresolved"]
+        self.assertEqual([row["kind"] for row in listed], ["coat"])
+        self.assertTrue((self.out_dir / "no_coat.png").exists())
 
     def test_the_command_line_picks_the_expression(self) -> None:
         render_fixture(self.out_dir / "smile.png", face_expression="smile", face_frame=1)

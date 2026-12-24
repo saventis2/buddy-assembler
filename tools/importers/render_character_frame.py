@@ -1233,7 +1233,8 @@ def render(
 
     `face_expression` and `face_frame` pick the face's expression, such as "smile" frame 0.
     Without one, or with "default", the face has no node for the body's action and shows
-    its default expression.
+    its default expression. Naming one, "default" too, makes it an error if the face has
+    nothing to draw for it; without one, that is only listed under "unresolved".
     """
     char_root = base_wz / "Character" / "Character.wz"
     equipment_normalization: List[dict] = []
@@ -1325,9 +1326,8 @@ def render(
             continue
         if asset.kind == "face" and face_expression not in (None, "default"):
             entries, sel = asset.build_draw_entries(action=face_expression, frame=face_frame)
-            exact = sel.get("selection_mode") == "exact_action_exact_frame"
-            if not (exact and entries and all(entry.png_path.exists() for entry in entries)):
-                # Otherwise another expression, or none, would quietly be drawn.
+            if sel.get("selection_mode") != "exact_action_exact_frame":
+                # The usual fallbacks would quietly draw another expression.
                 raise ValueError(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
         else:
             entries, sel = asset.build_draw_entries(action=action, frame=frame)
@@ -1404,6 +1404,8 @@ def render(
 
     placed, unresolved, world_anchors = place_entries(all_entries, z_order=z_order)
     unresolved.extend(missing_xml)
+    if face_expression is not None and any("face" in (row.get("kind"), row.get("asset_kind")) for row in unresolved):
+        raise ValueError(f"face {face_id} has nothing to draw for expression {face_expression!r} frame {face_frame}")
     placed, offhand_policy = apply_offhand_visibility_policy(placed, action=action, weapon_id=weapon_id)
     apply_ranged_alert_hand_face_layer_fix(placed, action=action, weapon_id=weapon_id)
 

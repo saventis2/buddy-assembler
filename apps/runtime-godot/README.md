@@ -278,6 +278,8 @@ Optional flags:
 - `--no-bake-face` leaves the face out of the PNGs. The app draws only faces that are part of
   the art, so pictures exported this way show a blank face. The face is baked in by default.
 
+The export exits with 1, and lists what failed, if any picture or its face can't be drawn.
+
 Each pose is drawn with its own expression: happy smiles, sleep has its eyes closed, gift has heart
 eyes, visitor winks, and the others show the face's default look. They follow the pack's
 `visual.emotes` map. To change one, change the map and the pose's `face` in `STATE_CONFIGS`

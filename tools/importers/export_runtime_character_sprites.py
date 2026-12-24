@@ -198,10 +198,9 @@ def _detect_action_timeline(
 
 
 def _face_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
-    """The render() arguments for a pose's expression; none for the default face."""
-    if "face" not in cfg:
-        return {}
-    expression, frame = cfg["face"]
+    """The render() arguments for a pose's expression. The default one is named too, since
+    render() fails for a named expression it can't draw, and leaves the face out otherwise."""
+    expression, frame = cfg.get("face", ("default", 0))
     return {"face_expression": expression, "face_frame": frame}
 
 
