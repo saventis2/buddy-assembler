@@ -6758,9 +6758,9 @@ func _assembler_faces() -> Dictionary:
         var state_id := str(state_variant)
         var semantic := str(_state_emote_map.get(state_id, "default")).strip_edges().to_lower()
         var expression := _face_variant_for_semantic(semantic)
-        # The name comes from the pack and goes onto the renderer's command line, which is
-        # a shell line on Linux and macOS, so only a plain word gets there.
-        if expression != "default" and expression.is_valid_ascii_identifier():
+        # The name comes from the pack and goes onto the renderer's command line: a shell
+        # reads it on Linux and macOS, and one too long stops the renderer starting.
+        if expression != "default" and expression.is_valid_ascii_identifier() and expression.length() <= 64:
             faces[state_id] = [expression, int(ASSEMBLER_FACE_FRAMES.get(expression, 0))]
     return faces
 

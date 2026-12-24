@@ -168,12 +168,14 @@ func _check_a_face_without_them_still_draws(overlay: StubbedOverlay) -> void:
             _failures.append("%s: not drawn with the default look: %s" % [state_id, asked])
 
 
-# A pack's face name goes onto a command line, which a shell reads on Linux and macOS.
+# A pack's face name goes onto a command line: a shell reads it on Linux and macOS, and
+# one too long stops the renderer starting.
 func _check_only_plain_names_are_asked_for(overlay: StubbedOverlay) -> void:
-    overlay._face_emote_manifest["happy"] = "smile$(echo pwned)"
-    var faces: Dictionary = overlay._assembler_faces()
-    if faces.has("happy") or not faces.has("sleep"):
-        _failures.append("a face name with shell characters was asked for: %s" % [faces])
+    for bad in ["smile$(echo pwned)", "a".repeat(65)]:
+        overlay._face_emote_manifest["happy"] = bad
+        var faces: Dictionary = overlay._assembler_faces()
+        if faces.has("happy") or not faces.has("sleep"):
+            _failures.append("a face name that isn't a short plain word was asked for: %s" % str(faces).left(200))
 
 
 func _remove(path: String) -> void:
