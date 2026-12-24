@@ -6,8 +6,8 @@ orange smudge where the eyes belong, in the land view's card and on the
 desktop alike. These tests follow the pack the way the runtime does (the
 manifest's sprites, the sheets its animation files name, the portable
 fallback's picture), add every other picture in the character folder, and look
-under the brow anchor of each picture that shows the buddy's front for exactly
-its pose's reviewed eyes. Each picture must also be the one its render metadata
+under the brow anchor of each picture that shows the buddy's front for its
+pose's reviewed face. Each picture must also be the one its render metadata
 describes: a manifest entry shows its own pose and expression, an animation
 plays its pose's rendered frames in order, each a different picture, and each
 frame stands on the floor line where the render put it. Run with:
@@ -44,80 +44,115 @@ POSES = export_runtime_character_sprites.STATE_CONFIGS
 
 # Poses that show the buddy's back, so no face.
 BACK_VIEWS = {"climb"}
-# The eye window, a box around the brow anchor: 25 px across, as wide as the face, and rows
-# 5 to 14 under the brow. It holds both eyes in every expression, but for the heart eyes' rim.
-EYE_WINDOW = (-12, 5, 13, 15)
-# Dark: darker than any skin tone.
-DARK = 80
+# The face window, a box around the brow anchor, big enough for the largest expression (the
+# heart eyes): 27 px across, rows 1 to 22 under the brow.
+FACE_WINDOW = (-13, 1, 14, 23)
 
-Eyes = tuple[str, ...]
+Face = tuple[str, ...]
 
 
-def _parse_eyes(drawings: str) -> dict[str, Eyes]:
-    """Each eye window in `drawings`, by the pose named above it."""
-    eyes: dict[str, Eyes] = {}
+def _parse_faces(drawings: str) -> dict[str, Face]:
+    """Each face window in `drawings`, by the pose named above it."""
+    faces: dict[str, Face] = {}
     for block in drawings.strip().split("\n\n"):
         poses, *rows = [line.split() for line in block.splitlines()]
-        eyes.update(zip(poses, zip(*rows)))
-    return eyes
+        faces.update(zip(poses, zip(*rows)))
+    return faces
 
 
-# The reviewed eyes (pack 1.0.1): the eye window as each pose's pictures show it, a character
-# per pixel, with # for dark. The poses not drawn here show the standing pose's eyes. Flying
-# does too, with the axe across one; lying down, the axe hides part of one closed eye. Kept
-# here rather than read from the pictures under test, so a face that changes or slips in
-# every picture alike is still caught. If a face changes on purpose, copy its new window
-# here once the new art is signed off (the failing test prints it).
-REVIEWED_EYES = _parse_eyes("""
-idle                       fly                        sleep
-.........................  ...............#.#....#..  .........................
-##...................####  ##..............##...##..  ##...................####
-.####.............######.  .####.............####..#  .####.............#####..
-#.####..........######..#  #.####..........######..#  #..###..........####.....
-#.#.####.....######..#..#  #.#.####.....######..#..#  .##..###.....####........
-#.#.#.##......###.#..#..#  #.#.#.##......###.#.#...#  ...#...................#.
-#.#...#.........#....#..#  #.#...#.........#...#..##  ....#...............###..
-##.###........#..####..#.  ##.###........#..####..#.  .....###.......#####.....
-#.#....#.......#......#..  #.#....#.......#....####.  .....#...................
-.#.####.........######...  .#.####.........#####.#..  ######...............####
+# The reviewed faces (pack 1.0.1): the face window as each pose's pictures show it, drawn as
+# face_shown draws it. A * is a pixel that differs between those pictures, where the axe, an
+# arm or the collar passes, so it isn't checked. The poses not drawn here show the standing
+# pose's face. Flying does too, with the axe across it. Kept here rather than read from the
+# pictures under test, so a face that changes or slips in every picture alike is still
+# caught. If a face changes on purpose, copy its new window here once the new art is signed
+# off (the failing test prints it).
+REVIEWED_FACES = _parse_faces("""
+idle                         fly                          sleep
+rrw.......................r  rrw...........#w....###....  rrw.......................r
+rr........................r  rr............#w...#..#..w.  rr........................r
+#..........................  #..............#w..#..#....  #..........................
+...........................  ...............#w..#...#...  ...........................
+#..........................  #...............#.#....#..#  #..........................
+.##...................####.  .##..............##...##..#  .##...................####.
+..####.............######..  ..####.............####..#.  ..####.............#####...
+##.####..........######..#.  ##.####..........######..#.  ##..###..........####......
+##.#w####.....######rr#..#.  ##.#w####.....######rr#..#.  ww##..###.....####.........
+##w#r#r##......###w#r.#ww#.  ##w#r#r##......###w#r#...#.  ..ww#...................#..
+.#w#r..#.........#rr..#ww#.  .#w#r..#.........#rr.#..##.  ....w#...............###...
+.##w###ww......#ww####ww#..  .##w###ww......#ww####..#..  ......###.......#####......
+.#.#wwww#.......#wwwwww#...  .#.#wwww#.......#wwww####..  ......#....................
+..#.####.........######....  ..#.####.........#####.#...  .######...............#####
+#.#........................  #.#.................##.#...  #.#..................#.....
+?##........................  ?##.................##.#...  ###.................#......
+**#........................  ??#.................##.#...  .##................#.......
+***#......................#  ???#...............##.#...#  ...#################.......
+****#......##...........##*  ????#......##......##.#.##?  ...........#.......#.......
+*****##...*********...##***  ?????##............#####???  w..........#########.......
+*******##**..******###*****  ???????##.........#...##???  ...#################.......
+*********#*****************  ?????????#########......#??  .##....###########..#......
 
-happy                      gift                       visitor
-##...................####  ..#####..........######..  .........................
-.####.............#####..  .#.....#........#......#.  .....................####
-...###..........####.....  #.......#......#........#  ##................######.
-.....###.....####........  #.......#.....#..........  .####...........######..#
-...##..............####..  .........#....#..........  ...###.......######..#..#
-..#..#...........##....#.  .........#....#..........  ..######......###.#..#..#
-#.#...#.........#.......#  .........#....#..........  ##...##.........#....#..#
-#......#.......#.........  #.......#.....#..........  ########......#..####..#.
-#........................  #.......#......#........#  #.....##.......#......#..
-.#.......................  .#.....#........#......#.  .#..............######...
+happy                        gift                         visitor
+rrw.......................r  rrw.##.............###....r  rrw.......................r
+rr........................r  rr........................r  rr........................r
+#..........................  #..........................  #..........................
+...........................  ...........................  ...........................
+###...................####.  #..#####..........######...  #..........................
+..####.............#####...  ..#wwww.#........#wwwww.#..  ......................####.
+....###..........####......  .#wwwwww.#......#wwwwwww.#.  .##................######..
+#.....###.....####.........  ##wrrwrr.#.....#wwrrwrrrw.#  #.####...........######..#.
+#...##..............####...  #wwrrrrrw.#....#wwrrrrrrw.#  #...###.......######rr#..#.
+#..#..#...........##....#..  #wwrrrrrw.#....#wwrrrrrrw.#  #..######......###w#r.#ww#.
+.#.#...#.........#.......#.  #wwwrrr...#....#wwwrrrrww.#  .##...##.........#rr..#ww#.
+.#......#.......#..........  .#wwwr.w.#.....#wwwwrrwww.#  .########......#ww####ww#..
+.#.........................  .#wwwwww.#......#wwwwwww.#.  .#.....##.......#wwwwww#...
+..#........................  ..#wwww.#........#wwwww.#..  ..#..............######....
+#*#...##############.......  #.######..........######...  #.#........................
+*****..#wwwwwww....#.......  *##......#######...........  ?##........................
+******.####rrrrrrrr#.......  **#......#rrrrrr#..........  ??#..........#.............
+*******.###rrrrrrr#.......#  ***#*....#rrrrrr#.........#  **?#.....#####............#
+********.##rrrrr##......##?  ******...#rrrrrr#.......##?  ***?#...................##?
+*******.*..#####......##???  ******#..#rrrrrr#.....##*??  ****?##...............##???
+********#.........######???  *******##.#rrrr#..####****?  *******##.........####?????
+....*****#########.ww..*#??  *********#########********?  *********#########ww.*#****
 """)
 
 # A picture's name in the messages, its pose, the picture and the brow's pixel in it.
 Picture = tuple[str, str, Image.Image, tuple[int, int]]
 
 
-def reviewed_eyes(pose: str) -> Eyes:
-    return REVIEWED_EYES.get(pose, REVIEWED_EYES["idle"])
+def reviewed_face(pose: str) -> Face:
+    return REVIEWED_FACES.get(pose, REVIEWED_FACES["idle"])
 
 
-def eye_box(brow: tuple[int, int]) -> tuple[int, int, int, int]:
-    """The eye window's box in a picture whose brow is at pixel `brow`."""
-    (bx, by), (left, top, right, bottom) = brow, EYE_WINDOW
+def face_box(brow: tuple[int, int]) -> tuple[int, int, int, int]:
+    """The face window's box in a picture whose brow is at pixel `brow`."""
+    (bx, by), (left, top, right, bottom) = brow, FACE_WINDOW
     return (bx + left, by + top, bx + right, by + bottom)
 
 
-def eyes_shown(image: Image.Image, brow: tuple[int, int]) -> Eyes:
-    """The eye window under the brow at pixel `brow`, as REVIEWED_EYES draws it, with ? for a
-    pixel that isn't drawn or isn't in the picture."""
-    window = image.crop(eye_box(brow))
+def face_shown(image: Image.Image, brow: tuple[int, int]) -> Face:
+    """The face window under the brow at pixel `brow`, a character per pixel: # dark (darker
+    than any skin tone), r red, w white, . any other colour, and ? for a pixel that isn't
+    fully drawn or isn't in the picture."""
+    window = image.crop(face_box(brow))
 
     def drawn(x: int, y: int) -> str:
         r, g, b, a = window.getpixel((x, y))
-        return "?" if a < 255 else "#" if max(r, g, b) < DARK else "."
+        if a < 255:
+            return "?"
+        if max(r, g, b) < 80:
+            return "#"
+        if r > 2 * max(g, b):
+            return "r"
+        return "w" if min(r, g, b) >= 235 else "."
 
     return tuple("".join(drawn(x, y) for x in range(window.width)) for y in range(window.height))
+
+
+def is_face(shown: Face, reviewed: Face) -> bool:
+    """Whether a picture shows a reviewed face, pixel for pixel but for the ones marked *."""
+    return all(want in ("*", got) for got, want in zip("".join(shown), "".join(reviewed), strict=True))
 
 
 def _file_name(path: str) -> str:
@@ -243,7 +278,7 @@ def _sheet_frames(pack: Path, path: Path, label: str, problems: list[str]) -> li
             bounds["bottom"] - top,
         ):
             problems.append(f"{name}: its pivot or size differs from its render metadata")
-        # The eyes are found from the render metadata alone, so a wrong pivot can't move the window.
+        # The face is found from the render metadata alone, so a wrong pivot can't move the window.
         bx, by = meta["world_anchors"]["brow"]
         pictures.append((name, state, crop, (bx - left, by - top)))
     return pictures
@@ -302,23 +337,24 @@ def front_pictures(pack: Path, fallback_script: Path = FALLBACK_SCRIPT) -> tuple
     return pictures, problems
 
 
-def _wrong_eyes(pictures: list[Picture]) -> dict[str, str]:
-    """The pictures that don't show exactly their pose's reviewed eyes, with what they show."""
-    shown = {name: (pose, eyes_shown(image, brow)) for name, pose, image, brow in pictures}
-    return {name: "\n".join(eyes) for name, (pose, eyes) in shown.items() if eyes != reviewed_eyes(pose)}
+def _wrong_faces(pictures: list[Picture]) -> dict[str, str]:
+    """The pictures that don't show their pose's reviewed face, with what they show."""
+    shown = {name: (pose, face_shown(image, brow)) for name, pose, image, brow in pictures}
+    return {name: "\n".join(face) for name, (pose, face) in shown.items() if not is_face(face, reviewed_face(pose))}
 
 
-def _blank_face(image: Image.Image, brow: tuple[int, int]) -> Image.Image:
-    """The picture with its eye window painted in the window's commonest light colour, as a
-    picture exported without its face looks there."""
-    blank = image.copy()
-    colours = image.crop(eye_box(brow)).getcolors() or []
-    blank.paste(max((count, colour) for count, colour in colours if max(colour[:3]) >= DARK)[1], eye_box(brow))
-    return blank
+def _paint_skin(image: Image.Image, brow: tuple[int, int], from_row: int = 0) -> Image.Image:
+    """The picture with its face window, from a row of it down, painted in the window's
+    commonest light colour, as a picture exported without its face looks there."""
+    left, top, right, bottom = face_box(brow)
+    colours = image.crop((left, top, right, bottom)).getcolors(maxcolors=image.width * image.height) or []
+    painted = image.copy()
+    painted.paste(max((count, colour) for count, colour in colours if max(colour[:3]) >= 80)[1], (left, top + from_row, right, bottom))
+    return painted
 
 
 class CorePackFacesTest(unittest.TestCase):
-    def test_every_front_picture_shows_its_poses_eyes(self) -> None:
+    def test_every_front_picture_shows_its_poses_face(self) -> None:
         pictures, problems = front_pictures(PACK)
         self.assertEqual(problems, [], "these pictures can't be checked")
         names = {name for name, *_ in pictures}
@@ -326,33 +362,51 @@ class CorePackFacesTest(unittest.TestCase):
             self.assertIn(f"{state} sprite", names, "the land view's fallback card pictures must be checked")
             self.assertIn(f"{state} animation frame 0", names, "the desktop's animations must be checked")
         self.assertGreaterEqual(len(pictures), 41)
-        wrong = _wrong_eyes(pictures)
+        wrong = _wrong_faces(pictures)
         self.assertFalse(
             wrong,
-            "these pictures don't show their pose's reviewed eyes; re-export them with "
+            "these pictures don't show their pose's reviewed face; re-export them with "
             "tools/importers/export_runtime_character_sprites.py, which draws each pose's expression:\n"
-            + "\n".join(f"{name}:\n{eyes}" for name, eyes in wrong.items()),
+            + "\n".join(f"{name}:\n{face}" for name, face in wrong.items()),
         )
 
     def test_a_blank_face_is_caught(self) -> None:
         for name, pose, image, brow in front_pictures(PACK)[0]:
-            self.assertNotEqual(eyes_shown(_blank_face(image, brow), brow), reviewed_eyes(pose), name)
+            self.assertFalse(is_face(face_shown(_paint_skin(image, brow), brow), reviewed_face(pose)), name)
+
+    def test_a_face_without_its_lower_half_is_caught(self) -> None:
+        # Codex blanked the mouths and the hearts' rims, below the eyes, and nothing noticed.
+        for name, pose, image, brow in front_pictures(PACK)[0]:
+            self.assertFalse(is_face(face_shown(_paint_skin(image, brow, 14), brow), reviewed_face(pose)), name)
+
+    def test_a_face_in_the_wrong_colours_is_caught(self) -> None:
+        # Red eyes, a red mouth, red hearts, turned blue: nothing else changes in the drawing.
+        for name, pose, image, brow in front_pictures(PACK)[0]:
+            if pose != "sleep":  # its eyes are closed: nothing red to lose
+                left, top, right, bottom = face_box(brow)
+                r, g, b, a = image.crop((left, top + 3, right, bottom)).split()  # under the hair, red too
+                blue = image.copy()
+                blue.paste(Image.merge("RGBA", (b, g, r, a)), (left, top + 3))
+                self.assertFalse(is_face(face_shown(blue, brow), reviewed_face(pose)), name)
 
     def test_a_hole_in_the_face_is_caught(self) -> None:
         _, _, idle, brow = next(p for p in front_pictures(PACK)[0] if p[0] == "idle sprite")
-        for dy, reviewed in ((5, "."), (6, "#")):  # through the skin, then through an eyebrow
-            hole = (brow[0] - 12, brow[1] + dy)
-            self.assertEqual(reviewed_eyes("idle")[dy - 5][0], reviewed)
+        left, top, _, _ = face_box(brow)
+        for row, reviewed in ((4, "."), (5, "#")):  # through the skin, then through an eyebrow
+            self.assertEqual(reviewed_face("idle")[row][1], reviewed)
             holed = idle.copy()
-            holed.putpixel(hole, (0, 0, 0, 0))
-            self.assertNotEqual(eyes_shown(holed, brow), reviewed_eyes("idle"))
+            holed.putpixel((left + 1, top + row), (0, 0, 0, 0))
+            self.assertFalse(is_face(face_shown(holed, brow), reviewed_face("idle")))
 
-    def test_no_pose_passes_with_anothers_eyes(self) -> None:
-        self.assertEqual(set(REVIEWED_EYES), {"idle", "fly", "sleep", "happy", "gift", "visitor"})
-        self.assertEqual(len(set(REVIEWED_EYES.values())), len(REVIEWED_EYES))
+    def test_no_picture_passes_with_another_poses_face(self) -> None:
+        self.assertEqual(set(REVIEWED_FACES), {"idle", "fly", "sleep", "happy", "gift", "visitor"})
+        for name, pose, image, brow in front_pictures(PACK)[0]:
+            shown = face_shown(image, brow)
+            passes = [other for other, face in REVIEWED_FACES.items() if is_face(shown, face)]
+            self.assertEqual(passes, [pose if pose in REVIEWED_FACES else "idle"], name)
 
     def test_a_face_off_its_place_is_caught(self) -> None:
-        # Drawn even 1 px off, the eyes are no longer where the brow puts them.
+        # Drawn even 1 px off, the face is no longer where the brow puts it.
         sprites = {name: picture for name, *picture in front_pictures(PACK)[0]}
         for name in ("idle sprite", "fly.png", "sleep sprite", "happy sprite", "gift sprite", "visitor sprite"):
             pose, image, brow = sprites[name]
@@ -361,7 +415,7 @@ class CorePackFacesTest(unittest.TestCase):
                     if (sx, sy) != (0, 0):
                         moved = Image.new("RGBA", image.size)
                         moved.paste(image, (sx, sy))
-                        self.assertNotEqual(eyes_shown(moved, brow), reviewed_eyes(pose), (name, sx, sy))
+                        self.assertFalse(is_face(face_shown(moved, brow), reviewed_face(pose)), (name, sx, sy))
 
 
 class PackReferencesTest(unittest.TestCase):
@@ -385,7 +439,7 @@ class PackReferencesTest(unittest.TestCase):
     def test_the_copy_passes(self) -> None:
         pictures, problems = front_pictures(self.pack)
         self.assertEqual(problems, [])
-        self.assertEqual(_wrong_eyes(pictures), {})
+        self.assertEqual(_wrong_faces(pictures), {})
 
     def test_an_animation_naming_another_sheet_is_caught(self) -> None:
         idle = json.loads((self.pack / "character/animations/idle.json").read_text(encoding="utf-8"))
@@ -433,7 +487,7 @@ class PackReferencesTest(unittest.TestCase):
         script.write_text('const FALLBACK_TEXTURE_PATH := "res://content/core_pack/character/climb.png"\n', encoding="utf-8")
         pictures, problems = front_pictures(self.pack, script)
         self.assertEqual(problems, [])
-        self.assertEqual(list(_wrong_eyes(pictures)), ["portable fallback"])
+        self.assertEqual(list(_wrong_faces(pictures)), ["portable fallback"])
         script.write_text("const SOMETHING_ELSE := 1\n", encoding="utf-8")
         _, problems = front_pictures(self.pack, script)
         self.assertIn("portable_buddy_fallback.gd: no FALLBACK_TEXTURE_PATH", problems)
@@ -457,7 +511,7 @@ class PackReferencesTest(unittest.TestCase):
         self.assertEqual(
             problems, ["idle sprite: climb.png shows ladder frame 0 (default face), not stand1 frame 0 (default face)"]
         )
-        self.assertEqual(list(_wrong_eyes(pictures)), ["idle sprite"])
+        self.assertEqual(list(_wrong_faces(pictures)), ["idle sprite"])
 
     def test_swapped_poses_are_caught(self) -> None:
         # Every picture is a good one here, in the wrong place.
@@ -481,7 +535,7 @@ class PackReferencesTest(unittest.TestCase):
             ],
         )
         # The wander entry comes first, so its picture is checked as wander's.
-        self.assertEqual(list(_wrong_eyes(pictures)), ["sit sprite", "sleep sprite"])
+        self.assertEqual(list(_wrong_faces(pictures)), ["sit sprite", "sleep sprite"])
 
     def test_frames_played_out_of_order_are_caught(self) -> None:
         frames = json.loads((self.pack / "character/animations/idle.json").read_text(encoding="utf-8"))["frames"]
@@ -513,7 +567,7 @@ class PackReferencesTest(unittest.TestCase):
         _, problems = front_pictures(self.pack)
         self.assertEqual(problems, ["idle animation: plays frames [0, 1, 2] (frame_count 2), not its 3 rendered frames in order"])
 
-    def test_a_wrong_pivot_cannot_move_the_eye_window(self) -> None:
+    def test_a_wrong_pivot_cannot_move_the_face_window(self) -> None:
         # The old faceless flying frames passed with each pivot moved 3 px across:
         # the window then counted the axe's dark outline as eyes.
         before = {name: brow for name, _, _, brow in front_pictures(self.pack)[0] if name.startswith("fly.json")}
@@ -575,11 +629,11 @@ class PackReferencesTest(unittest.TestCase):
         pictures = {name: picture for name, *picture in front_pictures(self.pack)[0]}
         _, idle, idle_brow = pictures["idle sprite"]
         _, happy, happy_brow = pictures["happy sprite"]
-        happy.paste(idle.crop(eye_box(idle_brow)), eye_box(happy_brow))
+        happy.paste(idle.crop(face_box(idle_brow)), face_box(happy_brow))
         happy.save(self.pack / "character/happy.png")
         found, problems = front_pictures(self.pack)
         self.assertEqual(problems, [])
-        self.assertEqual(_wrong_eyes(found), {"happy sprite": "\n".join(REVIEWED_EYES["idle"])})
+        self.assertEqual(_wrong_faces(found), {"happy sprite": "\n".join(face_shown(idle, idle_brow))})
 
     def test_metadata_naming_another_expression_is_caught(self) -> None:
         def name_the_default_face(meta: dict[str, Any]) -> None:
@@ -634,31 +688,37 @@ class ExporterTest(unittest.TestCase):
         mapped = {state: expressions[emotes["state_map"].get(state, "default")] for state in POSES}
         self.assertEqual({state: pose.get("face", ("default", None))[0] for state, pose in POSES.items()}, mapped)
 
-    def test_an_export_draws_each_poses_expression(self) -> None:
-        # Exports two poses of the synthetic character, whose face has a two-frame smile.
+    def _export(self, happy_face: tuple[str, int], *options: str) -> tuple[int, str, dict[str, str]]:
+        """Export two poses of the synthetic character, whose face has a two-frame smile: the
+        exit code, what it printed and what each picture shows."""
         fixture = Path(__file__).resolve().parent / "fixtures" / "synthetic_base_wz"
         ids = {"base_id": 2000, "head_id": 12000, "face_id": 20000, "hair_id": 30000, "coat_id": 1040002}
         poses = {
             "idle": {"action": "stand1", "key_frame": 0},
-            "happy": {"action": "stand1", "key_frame": 0, "face": ("smile", 1)},
+            "happy": {"action": "stand1", "key_frame": 0, "face": happy_face},
         }
+        printed = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "character"
             combo = Path(tmp) / "combo.json"
             combo.write_text(json.dumps({"base_wz": str(fixture), "ids": ids}), encoding="utf-8")
             argv = ["export", "--combo-json", str(combo), "--output-dir", str(out)]
-            argv += ["--metadata-dir", str(out / "meta"), "--anim-dir", str(out / "animations")]
+            argv += ["--metadata-dir", str(out / "meta"), "--anim-dir", str(out / "animations"), *options]
             with (
                 mock.patch.dict(POSES, poses, clear=True),
                 mock.patch.object(sys, "argv", argv),
-                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stdout(printed),
             ):
-                self.assertEqual(export_runtime_character_sprites.main(), 0)
+                code = export_runtime_character_sprites.main()
             shown = {
-                path: _shown(json.loads((out / path).read_text(encoding="utf-8")))
-                for state in poses
-                for path in (f"meta/{state}.json", f"animations/{state}/frames/000.json")
+                path.relative_to(out).as_posix(): _shown(json.loads(path.read_text(encoding="utf-8")))
+                for path in [*out.glob("meta/*.json"), *out.glob("animations/*/frames/*.json")]
             }
+        return code, printed.getvalue(), shown
+
+    def test_an_export_draws_each_poses_expression(self) -> None:
+        code, _, shown = self._export(("smile", 1))
+        self.assertEqual(code, 0)
         self.assertEqual(
             shown,
             {
@@ -668,6 +728,28 @@ class ExporterTest(unittest.TestCase):
                 "animations/happy/frames/000.json": "stand1 frame 0 (smile face 1)",
             },
         )
+
+    def test_an_export_missing_an_expression_fails(self) -> None:
+        for options in ((), ("--no-export-animations",)):
+            with self.subTest(options=options):
+                code, printed, shown = self._export(("frown", 0), *options)
+                self.assertEqual(code, 1)
+                self.assertIn("happy: static render failed (face 20000 has no expression 'frown' frame 0)", printed)
+                self.assertNotIn("animations/happy/frames/000.json", shown)
+
+    def test_an_export_with_a_failed_animation_frame_fails(self) -> None:
+        # Only the animations' frames fail here; every still is drawn.
+        real = export_runtime_character_sprites.render
+
+        def render(**kwargs: Any) -> dict[str, Any]:
+            if "frames" in Path(kwargs["output_png"]).parts:
+                raise RuntimeError("no frame today")
+            return real(**kwargs)
+
+        with mock.patch.object(export_runtime_character_sprites, "render", render):
+            code, printed, _ = self._export(("smile", 1))
+        self.assertEqual(code, 1)
+        self.assertNotIn("static render failed", printed)
 
 
 if __name__ == "__main__":

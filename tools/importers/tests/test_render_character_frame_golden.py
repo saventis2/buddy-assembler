@@ -40,12 +40,15 @@ and call out the intentional pixel change in the PR.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
+from xml.etree import ElementTree as ET
 
 from PIL import Image
 
@@ -280,6 +283,29 @@ class FaceExpressionTests(unittest.TestCase):
             with self.subTest(expression=expression, frame=frame):
                 with self.assertRaisesRegex(ValueError, f"no expression {expression!r} frame {frame}"):
                     render_fixture(self.out_dir / "wrong.png", face_expression=expression, face_frame=frame)
+                self.assertFalse((self.out_dir / "wrong.png").exists())
+
+    def test_an_expression_with_nothing_to_draw_is_an_error(self) -> None:
+        # The face is listed, but its picture is missing, or its frame holds none.
+        for broken in ("no picture", "empty frame"):
+            with self.subTest(broken):
+                base_wz = self.out_dir / broken
+                shutil.copytree(FIXTURE_BASE_WZ, base_wz)
+                faces = base_wz / "Character" / "Character.wz" / "Face"
+                if broken == "no picture":
+                    (faces / "00020000.img" / "smile" / "1" / "face.png").unlink()
+                else:
+                    xml = ET.parse(faces / "00020000.img.xml")
+                    frame = xml.getroot().find("./imgdir[@name='smile']/imgdir[@name='1']")
+                    assert frame is not None
+                    frame.clear()
+                    frame.set("name", "1")
+                    xml.write(faces / "00020000.img.xml", encoding="utf-8")
+                with (
+                    mock.patch.object(sys.modules[__name__], "FIXTURE_BASE_WZ", base_wz),
+                    self.assertRaisesRegex(ValueError, "no expression 'smile' frame 1"),
+                ):
+                    render_fixture(self.out_dir / "wrong.png", face_expression="smile", face_frame=1)
                 self.assertFalse((self.out_dir / "wrong.png").exists())
 
     def test_the_command_line_picks_the_expression(self) -> None:

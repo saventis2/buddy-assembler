@@ -1325,8 +1325,9 @@ def render(
             continue
         if asset.kind == "face" and face_expression not in (None, "default"):
             entries, sel = asset.build_draw_entries(action=face_expression, frame=face_frame)
-            if sel.get("selection_mode") != "exact_action_exact_frame":
-                # The usual fallbacks would quietly draw another expression.
+            exact = sel.get("selection_mode") == "exact_action_exact_frame"
+            if not (exact and entries and all(entry.png_path.exists() for entry in entries)):
+                # Otherwise another expression, or none, would quietly be drawn.
                 raise ValueError(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
         else:
             entries, sel = asset.build_draw_entries(action=action, frame=frame)

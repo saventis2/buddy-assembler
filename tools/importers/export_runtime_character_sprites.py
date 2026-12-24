@@ -530,7 +530,8 @@ def main() -> int:
             indent=2,
         )
     )
-    return 0
+    # A picture that failed to render leaves the old one, or a copy of idle's, in its place.
+    return 1 if failures or warnings else 0
 
 
 if __name__ == "__main__":
