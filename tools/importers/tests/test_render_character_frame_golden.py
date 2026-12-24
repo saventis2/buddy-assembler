@@ -40,11 +40,15 @@ and call out the intentional pixel change in the PR.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
+from xml.etree import ElementTree as ET
 
 from PIL import Image
 
@@ -70,7 +74,7 @@ COMBO = {
 }
 
 
-def render_fixture(output_png: Path, output_json: Path | None = None) -> dict:
+def render_fixture(output_png: Path, output_json: Path | None = None, **options: Any) -> dict:
     """Invoke the real render() against the synthetic fixture tree."""
     return rcf.render(
         base_wz=FIXTURE_BASE_WZ,
@@ -92,6 +96,38 @@ def render_fixture(output_png: Path, output_json: Path | None = None) -> dict:
         shield_id=None,
         weapon_id=None,
         output_json=output_json,
+        **options,
+    )
+
+
+def render_fixture_from_cli(output_png: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    """The same render through the actual command-line entry point."""
+    return subprocess.run(
+        [
+            sys.executable,
+            str(RENDER_SCRIPT),
+            "--base-wz",
+            str(FIXTURE_BASE_WZ),
+            "--action",
+            str(COMBO["action"]),
+            "--frame",
+            str(COMBO["frame"]),
+            "--base-id",
+            str(COMBO["base_id"]),
+            "--head-id",
+            str(COMBO["head_id"]),
+            "--face-id",
+            str(COMBO["face_id"]),
+            "--hair-id",
+            str(COMBO["hair_id"]),
+            "--coat-id",
+            str(COMBO["coat_id"]),
+            "--output-png",
+            str(output_png),
+            *options,
+        ],
+        capture_output=True,
+        text=True,
     )
 
 
@@ -191,35 +227,9 @@ class GoldenImageTests(unittest.TestCase):
         self.assertEqual(modes["hair"], "fallback_static_node")
 
     def test_cli_end_to_end_matches_golden(self) -> None:
-        # Same render through the actual command-line entry point, so the
-        # argparse wiring stays covered too.
+        # Through the command line too, so the argparse wiring stays covered.
         out_png = self.out_dir / "cli.png"
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(RENDER_SCRIPT),
-                "--base-wz",
-                str(FIXTURE_BASE_WZ),
-                "--action",
-                COMBO["action"],
-                "--frame",
-                str(COMBO["frame"]),
-                "--base-id",
-                str(COMBO["base_id"]),
-                "--head-id",
-                str(COMBO["head_id"]),
-                "--face-id",
-                str(COMBO["face_id"]),
-                "--hair-id",
-                str(COMBO["hair_id"]),
-                "--coat-id",
-                str(COMBO["coat_id"]),
-                "--output-png",
-                str(out_png),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        proc = render_fixture_from_cli(out_png)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         rendered = Image.open(out_png).convert("RGBA")
@@ -230,6 +240,114 @@ class GoldenImageTests(unittest.TestCase):
                 "CLI output differs from golden reference: "
                 + pixel_diff_report(rendered, golden)
             )
+
+
+class FaceExpressionTests(unittest.TestCase):
+    """The fixture's face has a two-frame smile besides its default expression."""
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.out_dir = Path(self.tmpdir.name)
+
+    def test_an_expression_changes_only_the_face(self) -> None:
+        default = render_fixture(self.out_dir / "default.png")
+        smile = render_fixture(self.out_dir / "smile.png", face_expression="smile", face_frame=1)
+
+        def layers(metadata: dict, face: bool) -> list[dict]:
+            return [d for d in metadata["draw_order"] if (d["asset_kind"] == "face") is face]
+
+        def asked(metadata: dict) -> list[dict]:
+            return [row for row in metadata["action_resolution"] if row["asset_kind"] != "face"]
+
+        self.assertEqual(layers(smile, face=False), layers(default, face=False))
+        self.assertEqual(asked(smile), asked(default))
+        self.assertEqual(
+            [(d["node_path"], d["top_left"]) for d in layers(smile, face=True)],
+            [("00020000.img/smile/1/face", [-7, -27])],  # where its own brow anchor puts it
+        )
+        # In the picture, every changed pixel shows frame 1 of the smile.
+        before = Image.open(self.out_dir / "default.png").convert("RGBA")
+        after = Image.open(self.out_dir / "smile.png").convert("RGBA")
+        face = Image.open(layers(smile, face=True)[0]["png"]).convert("RGBA")
+        self.assertEqual(before.size, after.size)
+        pixels = [(x, y) for y in range(after.height) for x in range(after.width)]
+        changed = [after.getpixel(p) for p in pixels if after.getpixel(p) != before.getpixel(p)]
+        self.assertGreater(len(changed), 50)
+        self.assertLessEqual(set(changed), {colour for _, colour in face.getcolors()})
+
+    def test_default_by_name_is_the_default_face(self) -> None:
+        unnamed = render_fixture(self.out_dir / "unnamed.png")
+        named = render_fixture(self.out_dir / "named.png", face_expression="default")
+        self.assertEqual((self.out_dir / "unnamed.png").read_bytes(), (self.out_dir / "named.png").read_bytes())
+        # The metadata too, so naming it changes nothing in an export.
+        self.assertEqual({**named, "output_png": ""}, {**unnamed, "output_png": ""})
+
+    def test_a_missing_expression_is_an_error(self) -> None:
+        # The renderer's usual fallbacks would draw the nearest frame or the default face.
+        for expression, frame in (("smile", 2), ("smile3", 0), ("frown", 0), ("", 0)):
+            with self.subTest(expression=expression, frame=frame):
+                with self.assertRaisesRegex(ValueError, f"no expression {expression!r} frame {frame}"):
+                    render_fixture(self.out_dir / "wrong.png", face_expression=expression, face_frame=frame)
+                self.assertFalse((self.out_dir / "wrong.png").exists())
+
+    def test_a_missing_default_expression_is_an_error(self) -> None:
+        # Codex took the default expression out of the face, and the smile was drawn for it.
+        base_wz = self.out_dir / "no_default"
+        shutil.copytree(FIXTURE_BASE_WZ, base_wz)
+        face_xml = base_wz / "Character" / "Character.wz" / "Face" / "00020000.img.xml"
+        tree = ET.parse(face_xml)
+        default = tree.find("./imgdir[@name='default']")
+        assert default is not None
+        tree.getroot().remove(default)
+        tree.write(face_xml, encoding="utf-8")
+        with mock.patch.object(sys.modules[__name__], "FIXTURE_BASE_WZ", base_wz):
+            with self.assertRaisesRegex(ValueError, "no expression 'default' frame 0"):
+                render_fixture(self.out_dir / "wrong.png", face_expression="default")
+            self.assertFalse((self.out_dir / "wrong.png").exists())
+            render_fixture(self.out_dir / "unnamed.png")  # with none named, it still draws what it finds
+
+    def test_an_expression_with_nothing_to_draw_is_an_error(self) -> None:
+        for expression, frame, node in (("smile", 1, "smile/1"), ("default", 0, "default")):
+            for broken in ("no picture", "empty node", "no face file"):
+                with self.subTest(expression=expression, broken=broken):
+                    base_wz = self.out_dir / f"{expression}, {broken}"
+                    shutil.copytree(FIXTURE_BASE_WZ, base_wz)
+                    faces = base_wz / "Character" / "Character.wz" / "Face"
+                    face_xml = faces / "00020000.img.xml"
+                    if broken == "no picture":
+                        (faces / "00020000.img" / node / "face.png").unlink()
+                    elif broken == "no face file":
+                        face_xml.unlink()
+                    else:
+                        tree = ET.parse(face_xml)
+                        found = tree.find("./" + "/".join(f"imgdir[@name='{name}']" for name in node.split("/")))
+                        assert found is not None
+                        for child in list(found):
+                            found.remove(child)
+                        tree.write(face_xml, encoding="utf-8")
+                    with mock.patch.object(sys.modules[__name__], "FIXTURE_BASE_WZ", base_wz):
+                        with self.assertRaisesRegex(ValueError, f"nothing to draw for expression '{expression}' frame {frame}"):
+                            render_fixture(self.out_dir / "wrong.png", face_expression=expression, face_frame=frame)
+                        self.assertFalse((self.out_dir / "wrong.png").exists())
+                        if expression == "default":
+                            # With none named, as the desktop buddy is drawn, it's only listed.
+                            listed = render_fixture(base_wz / "listed.png")["unresolved"]
+                            self.assertEqual([row.get("kind") or row.get("asset_kind") for row in listed], ["face"])
+                            self.assertTrue((base_wz / "listed.png").exists())
+
+    def test_only_the_face_is_required(self) -> None:
+        # An outfit with another part missing is still drawn, with that part listed.
+        with mock.patch.dict(COMBO, coat_id=1049999):
+            listed = render_fixture(self.out_dir / "no_coat.png", face_expression="smile")["unresolved"]
+        self.assertEqual([row["kind"] for row in listed], ["coat"])
+        self.assertTrue((self.out_dir / "no_coat.png").exists())
+
+    def test_the_command_line_picks_the_expression(self) -> None:
+        render_fixture(self.out_dir / "smile.png", face_expression="smile", face_frame=1)
+        proc = render_fixture_from_cli(self.out_dir / "cli.png", "--face-expression", "smile", "--face-frame", "1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((self.out_dir / "cli.png").read_bytes(), (self.out_dir / "smile.png").read_bytes())
 
 
 if __name__ == "__main__":

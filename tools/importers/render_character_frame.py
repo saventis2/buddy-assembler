@@ -1226,7 +1226,16 @@ def render(
     z_draw_order: str = "front-last",
     hair_mode: str = "auto",
     include_face: bool = True,
+    face_expression: Optional[str] = None,
+    face_frame: int = 0,
 ) -> dict:
+    """Composite one frame of the character and describe it.
+
+    `face_expression` and `face_frame` pick the face's expression, such as "smile" frame 0.
+    Without one, the face shows its expression for the body's action, or its default one
+    when it has none, and anything missing is only listed under "unresolved". Naming one,
+    "default" too, makes it an error if the face can't show exactly that.
+    """
     char_root = base_wz / "Character" / "Character.wz"
     equipment_normalization: List[dict] = []
 
@@ -1315,7 +1324,15 @@ def render(
                 }
             )
             continue
-        entries, sel = asset.build_draw_entries(action=action, frame=frame)
+        if asset.kind == "face" and face_expression not in (None, "default"):
+            entries, sel = asset.build_draw_entries(action=face_expression, frame=face_frame)
+        else:
+            entries, sel = asset.build_draw_entries(action=action, frame=frame)
+        if asset.kind == "face" and face_expression is not None:
+            wanted = ("default", None) if face_expression == "default" else (face_expression, face_frame)
+            if (sel["selected_action"], sel["selected_frame"]) != wanted:
+                # The usual fallbacks would quietly draw another expression.
+                raise ValueError(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
         if asset.kind == "head" and entries:
             # Back-facing head nodes (for example head/back) imply face/eyes
             # should not be rendered even if the face asset can fallback.
@@ -1389,6 +1406,8 @@ def render(
 
     placed, unresolved, world_anchors = place_entries(all_entries, z_order=z_order)
     unresolved.extend(missing_xml)
+    if face_expression is not None and any("face" in (row.get("kind"), row.get("asset_kind")) for row in unresolved):
+        raise ValueError(f"face {face_id} has nothing to draw for expression {face_expression!r} frame {face_frame}")
     placed, offhand_policy = apply_offhand_visibility_policy(placed, action=action, weapon_id=weapon_id)
     apply_ranged_alert_hand_face_layer_fix(placed, action=action, weapon_id=weapon_id)
 
@@ -1528,6 +1547,17 @@ def main() -> None:
         help="Do not composite face layer into the output PNG (keeps metadata for overlay use).",
     )
 
+    parser.add_argument(
+        "--face-expression",
+        help="Face expression to draw, such as smile, blink or love (default: the face's default expression)",
+    )
+    parser.add_argument(
+        "--face-frame",
+        type=int,
+        default=0,
+        help="Frame of --face-expression (blink frame 1 has the eyes closed)",
+    )
+
     parser.add_argument("--starter-male", action="store_true", help="Apply starter male defaults")
 
     parser.add_argument("--base-id", type=int, default=2000)
@@ -1594,6 +1624,8 @@ def main() -> None:
         z_draw_order=args.z_draw_order,
         hair_mode=args.hair_mode,
         include_face=not bool(args.exclude_face),
+        face_expression=args.face_expression,
+        face_frame=args.face_frame,
     )
     print(
         json.dumps(

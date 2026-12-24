@@ -22,16 +22,19 @@ from wz_shared import (
 )
 
 
+# "face" is the pose's expression and its frame; a pose without one shows the default face.
+# The expressions are the ones the pack's manifest maps to each state (visual.emotes).
 STATE_CONFIGS: dict[str, dict[str, Any]] = {
     "idle": {"action": "stand1", "key_frame": 0, "loop": True},
     "wander": {"action": "walk1", "key_frame": 0, "loop": True},
     "sit": {"action": "sit", "key_frame": 0, "loop": True},
-    "sleep": {"action": "prone", "key_frame": 0, "loop": True},
-    "happy": {"action": "alert", "key_frame": 0, "loop": True},
+    # blink closes its eyes in frame 1; frame 0 still has them open.
+    "sleep": {"action": "prone", "key_frame": 0, "loop": True, "face": ("blink", 1)},
+    "happy": {"action": "alert", "key_frame": 0, "loop": True, "face": ("smile", 0)},
     # gift: heal action (both hands raised, palms up) — the gift-box icon
     # overlay is placed between the hands at runtime.
-    "gift": {"action": "heal", "key_frame": 0, "loop": True},
-    "visitor": {"action": "walk1", "key_frame": 1, "loop": True},
+    "gift": {"action": "heal", "key_frame": 0, "loop": True, "face": ("love", 1)},
+    "visitor": {"action": "walk1", "key_frame": 1, "loop": True, "face": ("wink", 0)},
     # Phase B additions: real visually-distinct WZ body actions.
     # shoot1 intentionally omitted: the default combo weapon (1312007 wand)
     # does not support ranged actions — per the v1 rule, the weapon layer
@@ -194,6 +197,13 @@ def _detect_action_timeline(
     return timeline[: max(1, int(max_frames))]
 
 
+def _face_kwargs(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The render() arguments for a pose's expression. The default one is named too, since
+    render() fails for a named expression it can't draw, and leaves the face out otherwise."""
+    expression, frame = cfg.get("face", ("default", 0))
+    return {"face_expression": expression, "face_frame": frame}
+
+
 def _safe_relative(path: Path, root: Path) -> str:
     try:
         return path.resolve().relative_to(root.resolve()).as_posix()
@@ -326,7 +336,7 @@ def _export_state_animation(
     return anim_json_path, warnings
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Export runtime-godot buddy sprites and animations from saved combo.")
     parser.add_argument(
         "--combo-json",
@@ -378,10 +388,21 @@ def main() -> int:
         default=True,
         help="Export animation metadata + sprite sheets (default: enabled)",
     )
+    # The runtime draws only faces embedded in the art (there is no face overlay),
+    # so the face is baked in unless asked otherwise. Art exported without it
+    # shows a blank, smudged face.
     parser.add_argument(
         "--bake-face",
+        dest="bake_face",
         action="store_true",
-        help="Composite face layer into output PNGs (default: off for runtime overlay emotes).",
+        default=True,
+        help="Composite the face layer into output PNGs (default: enabled; the runtime draws only embedded faces).",
+    )
+    parser.add_argument(
+        "--no-bake-face",
+        dest="bake_face",
+        action="store_false",
+        help="Leave the face layer out of output PNGs (the runtime then shows no face).",
     )
     parser.add_argument(
         "--no-export-animations",
@@ -389,7 +410,11 @@ def main() -> int:
         action="store_false",
         help="Only export static state sprites",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
     combo_path = (repo_root / args.combo_json).resolve()
@@ -435,6 +460,7 @@ def main() -> int:
                 output_json=output_json,
                 include_face=bool(args.bake_face),
                 **render_kwargs,
+                **_face_kwargs(cfg),
             )
             generated_static[state] = output_png
             if state == "idle":
@@ -454,7 +480,7 @@ def main() -> int:
                 action=action,
                 loop=bool(cfg.get("loop", True)),
                 base_wz=base_wz,
-                render_kwargs=render_kwargs,
+                render_kwargs={**render_kwargs, **_face_kwargs(cfg)},
                 pack_root=pack_root,
                 anim_dir=anim_dir,
                 default_delay_ms=max(1, int(args.default_delay_ms)),
@@ -503,7 +529,8 @@ def main() -> int:
             indent=2,
         )
     )
-    return 0
+    # A picture that failed to render leaves the old one, or a copy of idle's, in its place.
+    return 1 if failures or warnings else 0
 
 
 if __name__ == "__main__":
