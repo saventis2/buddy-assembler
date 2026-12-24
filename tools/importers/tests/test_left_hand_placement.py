@@ -26,6 +26,13 @@ from render_character_frame import DrawEntry, place_entries, render  # noqa: E40
 FIXTURE = Path(__file__).parent / "fixtures" / "synthetic_base_wz"
 CHARACTER = Path(__file__).resolve().parents[3] / "apps/runtime-godot/content/core_pack/character"
 AXE, BOW = 1312007, 1452000
+WEAPON_XML = """<imgdir name="weapon.img"><imgdir name="info"/><imgdir name="alert"><imgdir name="0">
+  <canvas name="weapon" width="8" height="12">
+    <vector name="origin" x="4" y="6"/>
+    <imgdir name="map"><vector name="navel" x="8" y="2"/></imgdir>
+    <string name="z" value="weapon"/>
+  </canvas>
+</imgdir></imgdir></imgdir>"""
 # The game has no drawing of the axe for these poses.
 NO_AXE = {"sit", "climb"}
 # The poses whose left hand is a drawing of its own; elsewhere it is part of the arm or out of sight.
@@ -81,7 +88,7 @@ class PlacementTests(unittest.TestCase):
 
 
 class DrawingTests(unittest.TestCase):
-    """The whole drawing, of the synthetic character given an alert pose with a left hand."""
+    """The whole drawing, of the synthetic character given an alert pose with a left hand and a weapon."""
 
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -105,6 +112,11 @@ class DrawingTests(unittest.TestCase):
         frame.append(hand)
         root.append(alert)
         tree.write(xml, encoding="UTF-8")
+        for weapon in (AXE, BOW):
+            picture = self.base / f"Character/Character.wz/Weapon/{weapon:08d}.img/alert/0/weapon.png"
+            picture.parent.mkdir(parents=True)
+            shutil.copy(body / "alert/0/arm.png", picture)
+            picture.parents[2].with_suffix(".img.xml").write_text(WEAPON_XML, encoding="utf-8")
 
     def test_the_hand_is_drawn_beside_the_body_whatever_the_weapon(self) -> None:
         for weapon in (AXE, BOW):
@@ -130,6 +142,7 @@ class DrawingTests(unittest.TestCase):
                     shield_id=None,
                     weapon_id=weapon,
                 )
+                self.assertEqual(len(_drawn(meta, "weapon.png")), 1)
                 (body,) = _drawn(meta, "body.png")
                 hands = [part["asset_origin_world"] for part in _drawn(meta, "lHand.png")]
                 self.assertEqual(hands, [body["asset_origin_world"]])
