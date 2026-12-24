@@ -161,21 +161,26 @@ const ASSEMBLER_STATE_ACTION_MAP := {
     "idle": "stand1",
     "wander": "walk1",
     "happy": "alert",
-    "gift": "alert",
+    # Both hands raised for the gift box, as in the pack's art.
+    "gift": "heal",
     # The buddy walks across the screen in this state, so it needs the walk
     # cycle, not a standing pose.
     "visitor": "walk1",
     "sit": "sit",
     "sleep": "prone",
 }
-# Frames per source action and how long each is held, as in the source data.
-const ASSEMBLER_ACTION_FRAME_COUNT := {"stand1": 3, "walk1": 4, "alert": 3, "sit": 1, "prone": 1}
-const ASSEMBLER_ACTION_FRAME_SECONDS := {"stand1": 0.5, "walk1": 0.18, "alert": 0.5}
+# Frames per source action and how long each is held, as in the source data, except
+# that heal's 300, 150 and 350 ms are evened out.
+const ASSEMBLER_ACTION_FRAME_COUNT := {"stand1": 3, "walk1": 4, "alert": 3, "heal": 3, "sit": 1, "prone": 1}
+const ASSEMBLER_ACTION_FRAME_SECONDS := {"stand1": 0.5, "walk1": 0.18, "alert": 0.5, "heal": 0.8 / 3.0}
 # The frame that shows each face expression, when it isn't the first. It matches the
 # exporter's STATE_CONFIGS: blink's first frame still has open eyes.
 const ASSEMBLER_FACE_FRAMES := {"blink": 1, "love": 1}
 # The renderer's FACE_REFUSED_EXIT: the face can't show the expression asked for.
 const ASSEMBLER_FACE_REFUSED := 3
+# A look gets this many draws each time it is asked for. A lasting failure, such as no
+# Python, would otherwise start the renderer for ever.
+const ASSEMBLER_MAX_DRAWS := 3
 # These play forwards then backwards (0 1 2 1 0 ...) rather than looping.
 const ASSEMBLER_PING_PONG_ACTIONS := ["stand1", "alert"]
 # Floor height below the navel anchor; matches floor_world_ref in the pack's
@@ -622,6 +627,7 @@ var _assembler_pending_key := ""
 var _assembler_pending_part_ids := {}
 var _assembler_pending_faces := {}
 var _assembler_pending_reason := ""
+var _assembler_draws_left := 0
 var _assembler_thread: Thread = null
 var _assembler_thread_result: Dictionary = {}
 var _assembler_last_status_unix := 0
@@ -6673,6 +6679,7 @@ func _refresh_assembled_state_overrides(reason: String = "refresh") -> void:
     if not FileAccess.file_exists(script_path) or base_wz == "" or not DirAccess.dir_exists_absolute(base_wz):
         _assembled_state_texture_overrides.clear()
         _assembler_active_key = ""
+        _assembler_pending_key = ""
         return
     _request_assembled_refresh_for_part_ids(_build_part_ids_from_equipped_items(_equipped_visual_items), reason)
 
@@ -6736,16 +6743,19 @@ func _request_assembled_refresh_for_part_ids(part_ids: Dictionary, reason: Strin
     var key := _assemble_cache_key(part_ids, faces)
     if key == "":
         return
+    # The latest look asked for, noted before the early returns: a draw that finishes
+    # after the look has moved on is kept, not put on.
+    _assembler_pending_key = key
+    _assembler_pending_part_ids = part_ids.duplicate(true)
+    _assembler_pending_faces = faces
+    _assembler_pending_reason = reason
+    _assembler_draws_left = ASSEMBLER_MAX_DRAWS
     if key == _assembler_active_key and not _assembled_state_texture_overrides.is_empty():
         return
     if _assembler_cache_manifest.has(key):
         var manifest_variant = _assembler_cache_manifest.get(key, {})
         if typeof(manifest_variant) == TYPE_DICTIONARY and _apply_assembled_cache_manifest(manifest_variant as Dictionary, key):
             return
-    _assembler_pending_key = key
-    _assembler_pending_part_ids = part_ids.duplicate(true)
-    _assembler_pending_faces = faces
-    _assembler_pending_reason = reason
     _start_assembler_thread_if_idle()
 
 
@@ -6790,6 +6800,7 @@ func _start_assembler_thread_if_idle() -> void:
         _assembler_thread = null
     if _assembler_pending_key == "" or _assembler_pending_part_ids.is_empty():
         return
+    _assembler_draws_left -= 1
     var script_path := _assembler_script_path()
     var base_wz := _wz_icon_root.strip_edges()
     var payload := {
@@ -6825,15 +6836,20 @@ func _poll_assembler_thread() -> void:
             var manifest_variant = _assembler_thread_result.get("manifest", {})
             if cache_key != "" and typeof(manifest_variant) == TYPE_DICTIONARY:
                 _assembler_cache_manifest[cache_key] = (manifest_variant as Dictionary).duplicate(true)
-                _apply_assembled_cache_manifest(manifest_variant as Dictionary, cache_key)
-                if _assembler_pending_reason == "equip_commit":
-                    _announce_assembler_status_once("Look render updated.")
+                if cache_key == _assembler_pending_key:
+                    if not _apply_assembled_cache_manifest(manifest_variant as Dictionary, cache_key):
+                        _assembler_last_error = "assembler frames could not be loaded"
+                    elif _assembler_pending_reason == "equip_commit":
+                        _announce_assembler_status_once("Look render updated.")
             else:
                 _assembler_last_error = "assembler produced incomplete manifest"
         else:
             _assembler_last_error = str(_assembler_thread_result.get("error", "assembler failed"))
     if _assembler_pending_key != "" and _assembler_pending_key != _assembler_active_key:
-        _start_assembler_thread_if_idle()
+        if _assembler_draws_left > 0:
+            _start_assembler_thread_if_idle()
+        else:
+            push_warning("buddy: live drawing gave up after %d tries: %s" % [ASSEMBLER_MAX_DRAWS, _assembler_last_error])
 
 
 func _drain_assembler_thread() -> void:
@@ -6932,7 +6948,8 @@ func _assembler_render_frame(
     for key_variant in key_to_flag.keys():
         var key := str(key_variant)
         var value := int(part_ids.get(key, -1))
-        if value <= 0:
+        # The gift art has no weapon, so that the box fits between the hands.
+        if value <= 0 or (state_id == "gift" and key == "weapon_id"):
             continue
         args.append(str(key_to_flag.get(key, "")))
         args.append(str(value))
