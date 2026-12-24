@@ -1,20 +1,31 @@
 extends Node
 
 # Live drawing must give each pose the face its pack art was drawn with, and keep drawing
-# when an outfit's face has no such expression. A stand-in renderer records what each
-# frame asked for, so no game data is needed.
+# when an outfit's face has no such expression, without taking any other failure for that.
+# A stand-in renderer records what each frame asked for, so no game data is needed.
 
 const PACK_MANIFEST := "res://content/core_pack/manifest.json"
 const POSE_META := "res://content/core_pack/character/meta/%s.json"
 const WORK := "user://live_face_test"
 # The stand-in refuses to give this face an expression, as a face without one would.
 const FACE_WITHOUT_EXPRESSIONS := 29999
-const RENDERER := """import base64, json, sys
+const RENDERER := """import base64, json, os, sys
 args = sys.argv[1:]
 def after(flag):
     return args[args.index(flag) + 1]
-if "--face-expression" in args and after("--face-id") == "29999":
-    sys.exit("ValueError: face 29999 has no such expression")
+if "--face-expression" in args:
+    if after("--face-id") == "29999":
+        print("error: face 29999 has no such expression")
+        sys.exit(@REFUSED@)
+    # A failure with nothing to do with the face: the test leaves how many tries fail.
+    busy = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "busy")
+    if after("--output-png").endswith("happy_1.png") and os.path.exists(busy):
+        left = int(open(busy).read()) - 1
+        if left:
+            open(busy, "w").write(str(left))
+        else:
+            os.remove(busy)
+        sys.exit("error: the disk was busy")
 open(after("--output-png"), "wb").write(base64.b64decode("@PNG@"))
 json.dump({"argv": args}, open(after("--output-json"), "w"))
 """
@@ -39,12 +50,14 @@ func _ready() -> void:
     if overlay != null:
         await _check_each_frame_asks_for_the_packs_face(overlay)
         await _check_a_new_map_draws_again(overlay)
+        await _check_another_failure_keeps_the_face(overlay)
         await _check_a_face_without_them_still_draws(overlay)
+        _check_only_plain_names_are_asked_for(overlay)
         overlay._drain_assembler_thread()
         overlay.free()
     _remove(WORK)
     if _failures.is_empty():
-        print("live_face_test: PASS (3 cases)")
+        print("live_face_test: PASS (5 cases)")
         get_tree().quit(0)
         return
     for failure in _failures:
@@ -58,11 +71,18 @@ func _stubbed_overlay() -> StubbedOverlay:
     if DirAccess.make_dir_recursive_absolute(work) != OK:
         _failures.append("could not make the work folder")
         return null
+    var overlay := StubbedOverlay.new()
+    # The stand-in refuses with the real renderer's code, so the two can't drift apart.
+    var real := FileAccess.get_file_as_string(ProjectSettings.globalize_path(overlay.ASSEMBLER_SCRIPT_REL_PATH))
+    var code := RegEx.create_from_string("(?m)^FACE_REFUSED_EXIT = (\\d+)").search(real)
+    if code == null:
+        _failures.append("the renderer has no FACE_REFUSED_EXIT")
+        overlay.free()
+        return null
     var png := Image.create_empty(1, 1, false, Image.FORMAT_RGBA8).save_png_to_buffer()
     var file := FileAccess.open(WORK + "/renderer.py", FileAccess.WRITE)
-    file.store_string(RENDERER.replace("@PNG@", Marshalls.raw_to_base64(png)))
+    file.store_string(RENDERER.replace("@PNG@", Marshalls.raw_to_base64(png)).replace("@REFUSED@", code.get_string(1)))
     file.close()
-    var overlay := StubbedOverlay.new()
     overlay.renderer = work.path_join("renderer.py")
     overlay._wz_icon_root = work  # the stand-in reads nothing from it
     overlay._load_visual_assets("core_pack", JSON.parse_string(FileAccess.get_file_as_string(PACK_MANIFEST)))
@@ -73,13 +93,14 @@ func _stubbed_overlay() -> StubbedOverlay:
 # the drawn frames' manifest.
 func _redraw(overlay: StubbedOverlay) -> Dictionary:
     overlay._refresh_assembled_state_overrides("test")
-    var deadline := Time.get_ticks_msec() + 90000
-    while overlay._assembler_thread != null and overlay._assembler_thread.is_alive():
+    var deadline := Time.get_ticks_msec() + 60000
+    # A failed draw starts again at once, so wait until no thread is left.
+    while overlay._assembler_thread != null:
         if Time.get_ticks_msec() > deadline:
-            _failures.append("the renderer's thread did not finish")
+            _failures.append("live drawing did not finish: %s" % overlay._assembler_last_error)
             return {}
         await get_tree().process_frame
-    overlay._poll_assembler_thread()
+        overlay._poll_assembler_thread()
     var manifest: Dictionary = overlay._assembler_cache_manifest.get(overlay._assembler_active_key, {})
     if manifest.size() != overlay.ASSEMBLER_STATE_ACTION_MAP.size():
         _failures.append("live drawing was lost: %s" % overlay._assembler_last_error)
@@ -125,6 +146,19 @@ func _check_a_new_map_draws_again(overlay: StubbedOverlay) -> void:
     overlay._state_emote_map = pack_map
 
 
+func _check_another_failure_keeps_the_face(overlay: StubbedOverlay) -> void:
+    overlay._state_emote_map["happy"] = "hum"
+    var busy := FileAccess.open(WORK + "/busy", FileAccess.WRITE)
+    busy.store_string("2")  # one try with python, and one with py where there is one
+    busy.close()
+    var asked := _asked(await _redraw(overlay), "happy")
+    if FileAccess.file_exists(WORK + "/busy"):
+        _failures.append("the failure was never met")
+    if asked.is_empty() or asked.any(func(face: Array) -> bool: return face != ["hum", 0]):
+        _failures.append("after a passing failure, happy asked for %s" % [asked])
+    overlay._state_emote_map["happy"] = "happy"
+
+
 func _check_a_face_without_them_still_draws(overlay: StubbedOverlay) -> void:
     overlay._assembler_default_parts["face_id"] = FACE_WITHOUT_EXPRESSIONS
     var manifest: Dictionary = await _redraw(overlay)
@@ -132,6 +166,14 @@ func _check_a_face_without_them_still_draws(overlay: StubbedOverlay) -> void:
         var asked := _asked(manifest, state_id)
         if asked.is_empty() or asked.any(func(face: Array) -> bool: return not face.is_empty()):
             _failures.append("%s: not drawn with the default look: %s" % [state_id, asked])
+
+
+# A pack's face name goes onto a command line, which a shell reads on Linux and macOS.
+func _check_only_plain_names_are_asked_for(overlay: StubbedOverlay) -> void:
+    overlay._face_emote_manifest["happy"] = "smile$(echo pwned)"
+    var faces: Dictionary = overlay._assembler_faces()
+    if faces.has("happy") or not faces.has("sleep"):
+        _failures.append("a face name with shell characters was asked for: %s" % [faces])
 
 
 func _remove(path: String) -> void:

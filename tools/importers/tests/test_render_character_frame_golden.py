@@ -343,6 +343,15 @@ class FaceExpressionTests(unittest.TestCase):
         self.assertEqual([row["kind"] for row in listed], ["coat"])
         self.assertTrue((self.out_dir / "no_coat.png").exists())
 
+    def test_the_command_line_says_when_the_face_refuses(self) -> None:
+        # The app draws the default look on this exit code, and on no other.
+        for options in (["--face-expression", "frown"], ["--face-id", "29999", "--face-expression", "smile"]):
+            with self.subTest(options=options):
+                proc = render_fixture_from_cli(self.out_dir / "wrong.png", *options)
+                self.assertEqual(proc.returncode, rcf.FACE_REFUSED_EXIT, proc.stderr)
+                self.assertIn("face", proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+
     def test_the_command_line_picks_the_expression(self) -> None:
         render_fixture(self.out_dir / "smile.png", face_expression="smile", face_frame=1)
         proc = render_fixture_from_cli(self.out_dir / "cli.png", "--face-expression", "smile", "--face-frame", "1")

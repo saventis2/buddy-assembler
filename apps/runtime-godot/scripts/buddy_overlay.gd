@@ -174,6 +174,8 @@ const ASSEMBLER_ACTION_FRAME_SECONDS := {"stand1": 0.5, "walk1": 0.18, "alert": 
 # The frame that shows each face expression, when it isn't the first. It matches the
 # exporter's STATE_CONFIGS: blink's first frame still has open eyes.
 const ASSEMBLER_FACE_FRAMES := {"blink": 1, "love": 1}
+# The renderer's FACE_REFUSED_EXIT: the face can't show the expression asked for.
+const ASSEMBLER_FACE_REFUSED := 3
 # These play forwards then backwards (0 1 2 1 0 ...) rather than looping.
 const ASSEMBLER_PING_PONG_ACTIONS := ["stand1", "alert"]
 # Floor height below the navel anchor; matches floor_world_ref in the pack's
@@ -6756,7 +6758,9 @@ func _assembler_faces() -> Dictionary:
         var state_id := str(state_variant)
         var semantic := str(_state_emote_map.get(state_id, "default")).strip_edges().to_lower()
         var expression := _face_variant_for_semantic(semantic)
-        if expression != "default":
+        # The name comes from the pack and goes onto the renderer's command line, which is
+        # a shell line on Linux and macOS, so only a plain word gets there.
+        if expression != "default" and expression.is_valid_ascii_identifier():
             faces[state_id] = [expression, int(ASSEMBLER_FACE_FRAMES.get(expression, 0))]
     return faces
 
@@ -6937,7 +6941,7 @@ func _assembler_render_frame(
         face_args = PackedStringArray(["--face-expression", str(face[0]), "--face-frame", str(int(face[1]))])
     var output_lines: Array = []
     var exit_code := _run_assembler(args + face_args, output_lines)
-    if exit_code != OK and not face_args.is_empty():
+    if exit_code == ASSEMBLER_FACE_REFUSED and not face_args.is_empty():
         # An outfit whose face lacks the expression keeps its default look, rather than
         # losing live drawing altogether.
         if frame_index == 0:
@@ -6953,7 +6957,7 @@ func _assembler_render_frame(
 
 func _run_assembler(args: PackedStringArray, output_lines: Array) -> int:
     var exit_code := OS.execute("python", args, output_lines, true)
-    if exit_code != OK:
+    if exit_code != OK and exit_code != ASSEMBLER_FACE_REFUSED:
         output_lines.clear()
         exit_code = OS.execute("py", args, output_lines, true)
     return exit_code

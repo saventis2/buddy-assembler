@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -71,6 +72,15 @@ BACK_HAIR_Z_TAGS = {
 }
 CAP_OVERHAIR_Z_TAGS = {"capOverHair", "backCapOverHair"}
 VSLOT_TOKEN_RE = re.compile(r"[A-Z](?:[a-z]|[0-9])?")
+
+
+# The command line's exit code when the face can't show the expression asked for, so the
+# app can tell that from any other failure and draw its default look instead.
+FACE_REFUSED_EXIT = 3
+
+
+class FaceRefused(ValueError):
+    """The face can't show the expression asked for."""
 
 
 @dataclass
@@ -1332,7 +1342,7 @@ def render(
             wanted = ("default", None) if face_expression == "default" else (face_expression, face_frame)
             if (sel["selected_action"], sel["selected_frame"]) != wanted:
                 # The usual fallbacks would quietly draw another expression.
-                raise ValueError(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
+                raise FaceRefused(f"face {asset.part_id} has no expression {face_expression!r} frame {face_frame}")
         if asset.kind == "head" and entries:
             # Back-facing head nodes (for example head/back) imply face/eyes
             # should not be rendered even if the face asset can fallback.
@@ -1407,7 +1417,7 @@ def render(
     placed, unresolved, world_anchors = place_entries(all_entries, z_order=z_order)
     unresolved.extend(missing_xml)
     if face_expression is not None and any("face" in (row.get("kind"), row.get("asset_kind")) for row in unresolved):
-        raise ValueError(f"face {face_id} has nothing to draw for expression {face_expression!r} frame {face_frame}")
+        raise FaceRefused(f"face {face_id} has nothing to draw for expression {face_expression!r} frame {face_frame}")
     placed, offhand_policy = apply_offhand_visibility_policy(placed, action=action, weapon_id=weapon_id)
     apply_ranged_alert_hand_face_layer_fix(placed, action=action, weapon_id=weapon_id)
 
@@ -1641,4 +1651,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FaceRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(FACE_REFUSED_EXIT)
