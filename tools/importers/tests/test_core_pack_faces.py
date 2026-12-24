@@ -25,7 +25,6 @@ import shutil
 import sys
 import tempfile
 import unittest
-from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 from unittest import mock
@@ -45,11 +44,10 @@ POSES = export_runtime_character_sprites.STATE_CONFIGS
 
 # Poses that show the buddy's back, so no face.
 BACK_VIEWS = {"climb"}
-# The eye window: 25 px across, as wide as the face, centred on the brow anchor, and rows
-# 5 to 14 under it. It holds both eyes in every expression, but for the heart eyes' rim.
-EYE_HALF_WIDTH = 12
-EYE_ROWS = range(5, 15)
-# Dark: drawn (alpha at least half) and darker than any skin tone.
+# The eye window, a box around the brow anchor: 25 px across, as wide as the face, and rows
+# 5 to 14 under the brow. It holds both eyes in every expression, but for the heart eyes' rim.
+EYE_WINDOW = (-12, 5, 13, 15)
+# Dark: darker than any skin tone.
 DARK = 80
 
 Eyes = tuple[str, ...]
@@ -104,18 +102,22 @@ def reviewed_eyes(pose: str) -> Eyes:
     return REVIEWED_EYES.get(pose, REVIEWED_EYES["idle"])
 
 
+def eye_box(brow: tuple[int, int]) -> tuple[int, int, int, int]:
+    """The eye window's box in a picture whose brow is at pixel `brow`."""
+    (bx, by), (left, top, right, bottom) = brow, EYE_WINDOW
+    return (bx + left, by + top, bx + right, by + bottom)
+
+
 def eyes_shown(image: Image.Image, brow: tuple[int, int]) -> Eyes:
-    """The eye window under the brow at pixel `brow`, as REVIEWED_EYES draws it."""
+    """The eye window under the brow at pixel `brow`, as REVIEWED_EYES draws it, with ? for a
+    pixel that isn't drawn or isn't in the picture."""
+    window = image.crop(eye_box(brow))
 
-    def dark(x: int, y: int) -> bool:
-        if not (0 <= x < image.width and 0 <= y < image.height):
-            return False
-        r, g, b, a = image.getpixel((x, y))
-        return a >= 128 and max(r, g, b) < DARK
+    def drawn(x: int, y: int) -> str:
+        r, g, b, a = window.getpixel((x, y))
+        return "?" if a < 255 else "#" if max(r, g, b) < DARK else "."
 
-    bx, by = brow
-    across = range(bx - EYE_HALF_WIDTH, bx + EYE_HALF_WIDTH + 1)
-    return tuple("".join("#" if dark(x, by + dy) else "." for x in across) for dy in EYE_ROWS)
+    return tuple("".join(drawn(x, y) for x in range(window.width)) for y in range(window.height))
 
 
 def _file_name(path: str) -> str:
@@ -307,18 +309,11 @@ def _wrong_eyes(pictures: list[Picture]) -> dict[str, str]:
 
 
 def _blank_face(image: Image.Image, brow: tuple[int, int]) -> Image.Image:
-    """The picture with its eye window painted over in the window's commonest light colour,
-    as a picture exported without its face looks there."""
+    """The picture with its eye window painted in the window's commonest light colour, as a
+    picture exported without its face looks there."""
     blank = image.copy()
-    drawn = [
-        (x, brow[1] + dy)
-        for dy in EYE_ROWS
-        for x in range(brow[0] - EYE_HALF_WIDTH, brow[0] + EYE_HALF_WIDTH + 1)
-        if 0 <= x < image.width and 0 <= brow[1] + dy < image.height and image.getpixel((x, brow[1] + dy))[3] >= 128
-    ]
-    skin = Counter(image.getpixel(p) for p in drawn if max(image.getpixel(p)[:3]) >= DARK).most_common(1)[0][0]
-    for p in drawn:
-        blank.putpixel(p, skin)
+    colours = image.crop(eye_box(brow)).getcolors() or []
+    blank.paste(max((count, colour) for count, colour in colours if max(colour[:3]) >= DARK)[1], eye_box(brow))
     return blank
 
 
@@ -342,6 +337,15 @@ class CorePackFacesTest(unittest.TestCase):
     def test_a_blank_face_is_caught(self) -> None:
         for name, pose, image, brow in front_pictures(PACK)[0]:
             self.assertNotEqual(eyes_shown(_blank_face(image, brow), brow), reviewed_eyes(pose), name)
+
+    def test_a_hole_in_the_face_is_caught(self) -> None:
+        _, _, idle, brow = next(p for p in front_pictures(PACK)[0] if p[0] == "idle sprite")
+        for dy, reviewed in ((5, "."), (6, "#")):  # through the skin, then through an eyebrow
+            hole = (brow[0] - 12, brow[1] + dy)
+            self.assertEqual(reviewed_eyes("idle")[dy - 5][0], reviewed)
+            holed = idle.copy()
+            holed.putpixel(hole, (0, 0, 0, 0))
+            self.assertNotEqual(eyes_shown(holed, brow), reviewed_eyes("idle"))
 
     def test_no_pose_passes_with_anothers_eyes(self) -> None:
         self.assertEqual(set(REVIEWED_EYES), {"idle", "fly", "sleep", "happy", "gift", "visitor"})
@@ -569,10 +573,9 @@ class PackReferencesTest(unittest.TestCase):
     def test_the_standing_face_on_another_pose_is_caught(self) -> None:
         # The first pictures made for 1.0.1 had the standing pose's stare in every pose.
         pictures = {name: picture for name, *picture in front_pictures(self.pack)[0]}
-        _, idle, (ix, iy) = pictures["idle sprite"]
-        _, happy, (hx, hy) = pictures["happy sprite"]
-        stare = idle.crop((ix - EYE_HALF_WIDTH, iy, ix + EYE_HALF_WIDTH + 1, iy + EYE_ROWS.stop))
-        happy.paste(stare, (hx - EYE_HALF_WIDTH, hy))
+        _, idle, idle_brow = pictures["idle sprite"]
+        _, happy, happy_brow = pictures["happy sprite"]
+        happy.paste(idle.crop(eye_box(idle_brow)), eye_box(happy_brow))
         happy.save(self.pack / "character/happy.png")
         found, problems = front_pictures(self.pack)
         self.assertEqual(problems, [])

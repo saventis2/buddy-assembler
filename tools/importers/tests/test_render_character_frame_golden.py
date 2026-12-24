@@ -106,7 +106,7 @@ def render_fixture_from_cli(output_png: Path, *options: str) -> subprocess.Compl
             "--base-wz",
             str(FIXTURE_BASE_WZ),
             "--action",
-            COMBO["action"],
+            str(COMBO["action"]),
             "--frame",
             str(COMBO["frame"]),
             "--base-id",
