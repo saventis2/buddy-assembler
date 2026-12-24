@@ -1,11 +1,16 @@
 extends Node
 
-# Live drawing must give each pose the face its pack art was drawn with, and keep drawing
-# when an outfit's face has no such expression, without taking any other failure for that.
-# A stand-in renderer records what each frame asked for, so no game data is needed.
+# Live drawing must draw each pose as its pack art was drawn: the same arm action, weapon
+# and face. It keeps drawing when an outfit's face has no such expression, without taking
+# any other failure for that, puts on only the look last asked for, and gives up on a draw
+# that keeps failing. A stand-in renderer records what each frame asked for, so no game
+# data is needed.
 
 const PACK_MANIFEST := "res://content/core_pack/manifest.json"
 const POSE_META := "res://content/core_pack/character/meta/%s.json"
+const ANIMATION := "res://content/core_pack/character/animations/%s"
+# How often one look may be drawn each time it is asked for.
+const DRAWS_PER_LOOK := 3
 const WORK := "user://live_face_test"
 # The stand-in refuses to give this face an expression, as a face without one would.
 const FACE_WITHOUT_EXPRESSIONS := 29999
@@ -33,6 +38,19 @@ json.dump({"argv": args}, open(after("--output-json"), "w"))
 
 class StubbedOverlay extends "res://scripts/buddy_overlay.gd":
     var renderer := ""
+    var draws := 0
+    # A lasting failure, for every draw while it is set; no renderer is run for these.
+    var failing := ""
+
+    # Counts the draws, each of which starts the renderer for every frame.
+    func _assembler_thread_main(payload: Dictionary) -> Dictionary:
+        draws += 1
+        if failing == "the renderer stops":
+            return {"ok": false, "error": "no game data", "cache_key": payload.cache_key}
+        if failing == "a picture cannot be read":
+            var unread := {"idle": {"action": "stand1", "frames": [{"png": "", "json": ""}]}}
+            return {"ok": true, "cache_key": payload.cache_key, "manifest": unread}
+        return super(payload)
 
     func _assembler_script_path() -> String:
         return renderer
@@ -49,15 +67,18 @@ func _ready() -> void:
     var overlay := _stubbed_overlay()
     if overlay != null:
         await _check_each_frame_asks_for_the_packs_face(overlay)
+        _check_each_pose_is_drawn_as_the_packs_art(overlay)
         await _check_a_new_map_draws_again(overlay)
         await _check_another_failure_keeps_the_face(overlay)
+        await _check_only_the_look_last_asked_for_is_put_on(overlay)
+        await _check_a_lasting_failure_stops(overlay)
         await _check_a_face_without_them_still_draws(overlay)
         _check_only_plain_names_are_asked_for(overlay)
         overlay._drain_assembler_thread()
         overlay.free()
     _remove(WORK)
     if _failures.is_empty():
-        print("live_face_test: PASS (5 cases)")
+        print("live_face_test: PASS (8 cases)")
         get_tree().quit(0)
         return
     for failure in _failures:
@@ -93,18 +114,34 @@ func _stubbed_overlay() -> StubbedOverlay:
 # the drawn frames' manifest.
 func _redraw(overlay: StubbedOverlay) -> Dictionary:
     overlay._refresh_assembled_state_overrides("test")
-    var deadline := Time.get_ticks_msec() + 60000
-    # A failed draw starts again at once, so wait until no thread is left.
-    while overlay._assembler_thread != null:
-        if Time.get_ticks_msec() > deadline:
-            _failures.append("live drawing did not finish: %s" % overlay._assembler_last_error)
-            return {}
-        await get_tree().process_frame
-        overlay._poll_assembler_thread()
+    await _finish(overlay)
     var manifest: Dictionary = overlay._assembler_cache_manifest.get(overlay._assembler_active_key, {})
     if manifest.size() != overlay.ASSEMBLER_STATE_ACTION_MAP.size():
         _failures.append("live drawing was lost: %s" % overlay._assembler_last_error)
     return manifest
+
+
+# Waits for the renderer's thread, and for the draws that follow it.
+func _finish(overlay: StubbedOverlay) -> void:
+    var deadline := Time.get_ticks_msec() + 60000
+    var most := overlay.draws + 10  # far more than one look is allowed
+    while overlay._assembler_thread != null:
+        if Time.get_ticks_msec() > deadline or overlay.draws > most:
+            _failures.append("live drawing did not stop: %s" % overlay._assembler_last_error.left(200))
+            overlay._drain_assembler_thread()
+            return
+        await get_tree().process_frame
+        overlay._poll_assembler_thread()
+
+
+# Picks another hair, which is another look, and asks for the redraw.
+func _wear(overlay: StubbedOverlay, hair: int) -> void:
+    overlay._assembler_default_parts["hair_id"] = hair
+    overlay._refresh_assembled_state_overrides("test")
+
+
+func _json(path: String) -> Dictionary:
+    return JSON.parse_string(FileAccess.get_file_as_string(path))
 
 
 # The face the pack's art has for a pose, as live drawing should ask for it:
@@ -157,6 +194,87 @@ func _check_another_failure_keeps_the_face(overlay: StubbedOverlay) -> void:
     if asked.is_empty() or asked.any(func(face: Array) -> bool: return face != ["hum", 0]):
         _failures.append("after a passing failure, happy asked for %s" % [asked])
     overlay._state_emote_map["happy"] = "happy"
+
+
+# Arm action, frames, weapon and timing, against the pack's animation of each pose.
+func _check_each_pose_is_drawn_as_the_packs_art(overlay: StubbedOverlay) -> void:
+    var manifest: Dictionary = overlay._assembler_cache_manifest.get(overlay._assembler_active_key, {})
+    for state_id in overlay.ASSEMBLER_STATE_ACTION_MAP:
+        var animation := _json(ANIMATION % (state_id + ".json"))
+        var expected: Array = []
+        var held := 0.0
+        for frame in animation.frames:
+            var art := _json(ANIMATION % ("%s/frames/%03d.json" % [state_id, int(frame.index)]))
+            var armed: bool = art.assets_loaded.any(func(asset: Dictionary) -> bool: return asset.kind == "weapon")
+            expected.append([animation.source_action, int(frame.source_frame), armed])
+            held += float(frame.duration_ms) / 1000.0
+        var asked: Array = []
+        for row in manifest.get(state_id, {}).get("frames", []):
+            var argv: Array = _json(row.json).argv
+            var at_action := argv.find("--action")
+            var at_frame := argv.find("--frame")
+            asked.append([argv[at_action + 1], int(argv[at_frame + 1]), argv.has("--weapon-id")])
+        if asked != expected:
+            _failures.append("%s: drawn as %s, and the pack's art is %s" % [state_id, asked, expected])
+        var seconds: float = overlay.ASSEMBLER_ACTION_FRAME_SECONDS.get(animation.source_action, 0.5)
+        if expected.size() > 1 and not is_equal_approx(seconds, held / expected.size()):
+            _failures.append("%s: a frame is held %.3f s, and the pack's %.3f s on average" % [state_id, seconds, held / expected.size()])
+
+
+func _check_only_the_look_last_asked_for_is_put_on(overlay: StubbedOverlay) -> void:
+    await _redraw(overlay)  # start from the look as it is now
+    var hair: int = overlay._assembler_default_parts["hair_id"]
+    var worn: String = overlay._assembler_active_key
+    # Changed, then changed back while the new look is still drawing.
+    _wear(overlay, hair + 1)
+    _wear(overlay, hair)
+    await _finish(overlay)
+    if overlay._assembler_active_key != worn:
+        _failures.append("an undone look was put on")
+    # A look already drawn, picked while another is still drawing.
+    _wear(overlay, hair + 2)
+    _wear(overlay, hair + 1)
+    var picked: String = overlay._assembler_active_key
+    await _finish(overlay)
+    if picked == worn:
+        _failures.append("the drawn look was not kept for next time")
+    if overlay._assembler_active_key != picked:
+        _failures.append("a look still drawing replaced the one picked after it")
+    # Live drawing turned off while a look is still drawing.
+    var data: String = overlay._wz_icon_root
+    _wear(overlay, hair + 3)
+    overlay._wz_icon_root = data.path_join("gone")
+    overlay._refresh_assembled_state_overrides("test")
+    await _finish(overlay)
+    if not overlay._assembled_state_texture_overrides.is_empty():
+        _failures.append("a look was put on after live drawing was turned off")
+    overlay._wz_icon_root = data
+    overlay._assembler_default_parts["hair_id"] = hair
+    await _redraw(overlay)
+
+
+func _check_a_lasting_failure_stops(overlay: StubbedOverlay) -> void:
+    var hair: int = overlay._assembler_default_parts["hair_id"]
+    var worn: String = overlay._assembler_active_key
+    var look := 10
+    for failing in ["the renderer stops", "a picture cannot be read"]:
+        overlay.failing = failing
+        look += 1
+        for attempt in 2:  # asking again is a new start
+            var before := overlay.draws
+            _wear(overlay, hair + look)
+            await _finish(overlay)
+            if overlay.draws - before != DRAWS_PER_LOOK:
+                _failures.append("%s: drawn %d times, not %d" % [failing, overlay.draws - before, DRAWS_PER_LOOK])
+        if overlay._assembler_active_key != worn:
+            _failures.append("%s: the look the buddy had was lost" % failing)
+        overlay.failing = ""
+        _wear(overlay, hair + look)
+        await _finish(overlay)
+        if overlay._assembler_active_key == worn:
+            _failures.append("%s: not drawn once the failure cleared" % failing)
+        overlay._assembler_default_parts["hair_id"] = hair
+        await _redraw(overlay)
 
 
 func _check_a_face_without_them_still_draws(overlay: StubbedOverlay) -> void:
