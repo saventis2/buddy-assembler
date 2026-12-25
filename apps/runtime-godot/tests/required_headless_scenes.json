@@ -31,6 +31,7 @@
     {"id": "land-view", "scene": "res://tests/LandViewTest.tscn", "pass_marker": "land_view_test: PASS (11 cases)"},
     {"id": "land-view-capture", "scene": "res://tests/LandViewCaptureTest.tscn", "pass_marker": "land_view_capture_test: PASS (17 cases)"},
     {"id": "live-face", "scene": "res://tests/LiveFaceTest.tscn", "pass_marker": "live_face_test: PASS (8 cases)"},
+    {"id": "wardrobe-preview", "scene": "res://tests/WardrobePreviewTest.tscn", "args": ["--", "--no-save"], "pass_marker": "wardrobe_preview_test: PASS (15 cases)"},
     {"id": "manual-verification-report", "scene": "res://tests/ManualVerificationReportTest.tscn", "pass_marker": "manual_verification_report_test: PASS (2 cases)"}
   ]
 }
