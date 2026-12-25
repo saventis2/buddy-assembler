@@ -14,6 +14,9 @@ const ACTION_EXTRA_FLOOR_OFFSET := {
 }
 const DEFAULT_ROAM_SPEED_PX_PER_SEC := 96.0
 const FLOOR_SETTLE_SPEED_PX_PER_SEC := 720.0
+# Asleep, or away at home, the buddy is a still picture: it is drawn this many times a
+# second then, not at the screen's rate.
+const RESTING_MAX_FPS := 10
 const SETTINGS_WINDOW_OFFSET := Vector2i(56, 56)
 const SETTINGS_WINDOW_MIN_SIZE := Vector2i(320, 380)
 const SETTINGS_WINDOW_DEFAULT_SIZE := Vector2i(360, 460)
@@ -511,6 +514,9 @@ var _roam_speed_px_per_sec := DEFAULT_ROAM_SPEED_PX_PER_SEC
 var _roam_direction := 1
 var _roam_subpixel_x := 0.0
 var _floor_settle_active := false
+# The engine's frame rate cap from before the buddy came to rest, put back when it stops
+# resting; -1 while it is not resting.
+var _max_fps_before_rest := -1
 var _bond_phrase_active := false
 var _last_idle_phrase_unix := 0
 var _away_report_shown := false
@@ -710,6 +716,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
     _drain_assembler_thread()
+    # The cap holds for the whole program, so it goes with the buddy.
+    _set_resting_frame_rate(false)
 
 
 func _configure_window() -> void:
@@ -883,6 +891,38 @@ func _process(delta: float) -> void:
         _draw_center = base_center
     _advance_animation(delta)
     queue_redraw()
+    _update_resting_frame_rate()
+
+
+# Asleep, or away at home, nothing on screen moves, yet the buddy was drawn again at the
+# screen's full rate. At rest it is drawn RESTING_MAX_FPS times a second. The cap holds
+# for the whole program, so another window showing (a menu, chat, the land view, a
+# tooltip), a drag or a glide to the floor keeps the full rate.
+func _update_resting_frame_rate() -> void:
+    _set_resting_frame_rate(
+        (_state == "sleep" or _is_away())
+        and not _dragging
+        and not _floor_settle_active
+        and not _other_window_shows()
+    )
+
+
+func _set_resting_frame_rate(resting: bool) -> void:
+    if resting == (_max_fps_before_rest >= 0):
+        return
+    if resting:
+        _max_fps_before_rest = Engine.max_fps
+        # A lower cap set before stays: resting only ever slows the drawing down.
+        Engine.max_fps = RESTING_MAX_FPS if _max_fps_before_rest <= 0 else mini(_max_fps_before_rest, RESTING_MAX_FPS)
+    else:
+        Engine.max_fps = _max_fps_before_rest
+        _max_fps_before_rest = -1
+
+
+# Whether a window other than the buddy's own shows. A hidden window has none on the
+# desktop, so the desktop's list holds only the ones that show.
+func _other_window_shows() -> bool:
+    return DisplayServer.get_window_list().size() > 1
 
 
 func _configure_settings_window() -> void:
@@ -2587,7 +2627,7 @@ func _on_tick_timer_timeout() -> void:
         if not _show_world_prompt(world_prompt):
             _deferred_world_prompt = world_prompt.duplicate(true)
             _manual_verification_report.record_prompt_metric("world", "deferred")
-    _refresh_telemetry()
+    _refresh_telemetry_if_seen()
     if _state == "idle":
         _maybe_show_bond_phrase()
     _maybe_consolidate_memory()
@@ -4337,8 +4377,16 @@ func _pack_scale_for_slot(slot_index: int) -> float:
 
 
 func _on_telemetry_timer_timeout() -> void:
-    _refresh_telemetry()
+    _refresh_telemetry_if_seen()
     _tick_letters_window()
+
+
+# Fills the menus and the telemetry panel only while one of them can be seen. Filling
+# them takes about 90 ms (it copies the whole world), and the timers asked for it twice
+# a second with every menu closed, asleep or awake. Each menu fills itself as it opens.
+func _refresh_telemetry_if_seen() -> void:
+    if _telemetry_enabled or _other_window_shows():
+        _refresh_telemetry()
 
 
 func _refresh_telemetry() -> void:
