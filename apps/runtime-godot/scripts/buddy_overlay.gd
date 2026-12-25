@@ -1624,8 +1624,7 @@ func _configure_menu_rebuild_window() -> void:
     _menu_rebuild_window = window
     window.close_requested.connect(func() -> void:
         _menu_rebuild_open = false
-        _inventory_menu_open = false
-        _wardrobe_menu_open = false
+        _sync_rebuild_menu_state()
         window.hide()
         _refresh_settings_menu()
     )
@@ -1828,6 +1827,7 @@ func _configure_menu_rebuild_window() -> void:
     action_row.add_child(_menu_rebuild_btn_close)
     _menu_rebuild_btn_close.pressed.connect(func() -> void:
         _menu_rebuild_open = false
+        _sync_rebuild_menu_state()
         _layout_rebuild_menu_window()
         _refresh_settings_menu()
     )
@@ -1852,8 +1852,10 @@ func _set_rebuild_menu_tab(tab_id: String) -> void:
     else:
         _menu_rebuild_mode = "inventory"
         _set_inventory_tab(tab)
+    _sync_rebuild_menu_state()
     _layout_rebuild_menu_window()
     _refresh_rebuild_menu()
+    _refresh_settings_menu()
 
 
 func _is_inventory_compact() -> bool:
@@ -1875,16 +1877,31 @@ func _toggle_rebuild_menu(mode: String) -> void:
         normalized = "inventory"
     if _menu_rebuild_open and _menu_rebuild_mode == normalized:
         _menu_rebuild_open = false
-        _inventory_menu_open = false
-        _wardrobe_menu_open = false
     else:
         _menu_rebuild_open = true
         _menu_rebuild_mode = normalized
-        _inventory_menu_open = normalized == "inventory"
-        _wardrobe_menu_open = normalized == "wardrobe"
+    _sync_rebuild_menu_state()
     _layout_rebuild_menu_window()
     _refresh_rebuild_menu()
     _refresh_settings_menu()
+
+
+# The menu's two flags follow from whether it is open and which mode it shows. A look
+# tried on in the Wardrobe shows on the buddy only while the Wardrobe shows: each way in
+# starts from what the buddy wears, and each way out puts the worn look back.
+func _sync_rebuild_menu_state() -> void:
+    var was_wardrobe := _wardrobe_menu_open
+    _inventory_menu_open = _menu_rebuild_open and _menu_rebuild_mode == "inventory"
+    _wardrobe_menu_open = _menu_rebuild_open and _menu_rebuild_mode == "wardrobe"
+    if _wardrobe_menu_open == was_wardrobe:
+        return
+    _sync_wardrobe_draft_from_equipped()
+    if was_wardrobe:
+        # Trying a look on leaves the worn look's signature as it was, so refreshing the
+        # worn items alone would keep the tried-on drawing. Ask for the worn look again.
+        _refresh_equipped_visual_state()
+        _refresh_assembled_state_overrides("equipped_sync")
+        queue_redraw()
 
 
 func _layout_rebuild_menu_window() -> void:
