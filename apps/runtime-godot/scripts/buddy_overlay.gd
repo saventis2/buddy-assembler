@@ -6519,6 +6519,9 @@ func _equip_selected_inventory_item() -> void:
     _refresh_telemetry()
     _invalidate_inventory_icon_cache()
     _refresh_equipped_visual_state()
+    # Putting on what it already wears changes nothing, yet the worn look is drawn again
+    # below, so the next look tried on in the Wardrobe starts from it too.
+    _sync_wardrobe_draft_from_equipped()
     _refresh_assembled_state_overrides("equip_commit")
     queue_redraw()
     _refresh_inventory_menu()
@@ -6609,6 +6612,9 @@ func _refresh_equipped_visual_state_from_snapshot(snapshot: Dictionary) -> void:
         return
     _equipped_visual_items = next_equipped
     _equipped_visual_signature = next_signature
+    # What the buddy wears changed and it is drawn in that again, so the next look tried on
+    # in the Wardrobe starts from it.
+    _sync_wardrobe_draft_from_equipped()
     _refresh_assembled_state_overrides("equipped_sync")
     queue_redraw()
 

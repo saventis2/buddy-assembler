@@ -2,10 +2,11 @@ extends Node
 
 # A look tried on in the Wardrobe shows on the buddy only while the Wardrobe shows. Each
 # way out of it puts the worn look back, each way in starts from what the buddy wears
-# now, and the Wardrobe tab reached from the Inventory tries looks on too. A stand-in
-# records each look the buddy is asked to be drawn in, so no game data is needed. The
-# buddy is given test items and puts them on, so this runs only with --no-save, which
-# never opens the save files.
+# now, and the Wardrobe tab reached from the Inventory tries looks on too. When the buddy
+# puts something on or takes it off while the Wardrobe shows, the next look tried on
+# starts from what it wears then. A stand-in records each look the buddy is asked to be
+# drawn in, so no game data is needed. The buddy is given test items and puts them on,
+# so this runs only with --no-save, which never opens the save files.
 
 const EconomyService = preload("res://scripts/services/economy_service.gd")
 
@@ -24,6 +25,7 @@ const CAPE := {
     "rarity": "common", "equipSlot": "cape", "wzId": 1102001,
 }
 const NO_CAPE := -1
+const NO_HAT := -1
 
 
 class StubbedOverlay extends "res://scripts/buddy_overlay.gd":
@@ -64,6 +66,13 @@ func _checks() -> Array[Callable]:
         _check_the_wardrobe_tab_from_the_inventory_tries_looks_on,
         _check_the_wardrobe_starts_from_what_is_worn_now,
         _check_the_wardrobe_tab_again_keeps_the_try_on,
+        _check_a_try_on_left_behind_is_gone_next_time,
+        _check_a_try_on_after_wear_keeps_the_cape,
+        _check_a_try_on_after_dropping_the_cape_on_the_doll_keeps_it,
+        _check_a_try_on_after_take_off_leaves_the_hat_off,
+        _check_a_try_on_after_dropping_the_hat_on_the_grid_leaves_it_off,
+        _check_dropping_the_worn_hat_on_its_slot_ends_the_try_on,
+        _check_a_try_on_after_the_buddy_puts_the_cape_on_keeps_it,
     ]
 
 
@@ -148,6 +157,73 @@ func _check_the_wardrobe_tab_again_keeps_the_try_on(overlay: StubbedOverlay) -> 
     _expect_menu(overlay, false, true, "after the Wardrobe tab again,")
 
 
+# A hat tried on and left behind is not on when the Wardrobe opens again.
+func _check_a_try_on_left_behind_is_gone_next_time(overlay: StubbedOverlay) -> void:
+    _try_the_other_hat_on(overlay)
+    overlay._toggle_wardrobe_menu()
+    overlay._toggle_wardrobe_menu()
+    _try_on(overlay, CAPE)
+    _expect_look(overlay, WORN_HAT.wzId, CAPE.wzId, "trying the cape on in the Wardrobe opened again,")
+
+
+# In the Wardrobe, the buddy puts the cape on or takes the worn hat off, each way it can,
+# and then a look is tried on: it must start from what the buddy wears after the change.
+func _check_a_try_on_after_wear_keeps_the_cape(overlay: StubbedOverlay) -> void:
+    overlay._toggle_wardrobe_menu()
+    _click(overlay, CAPE)
+    overlay._menu_rebuild_btn_equip.pressed.emit()
+    _expect_look(overlay, WORN_HAT.wzId, CAPE.wzId, "after Wear on the cape,")
+    _try_on(overlay, TRIED_HAT)
+    _expect_look(overlay, TRIED_HAT.wzId, CAPE.wzId, "trying a hat on after Wear,")
+
+
+func _check_a_try_on_after_dropping_the_cape_on_the_doll_keeps_it(overlay: StubbedOverlay) -> void:
+    overlay._toggle_wardrobe_menu()
+    _drop_on_doll(overlay, CAPE)
+    _expect_look(overlay, WORN_HAT.wzId, CAPE.wzId, "after the cape is dropped on the doll,")
+    _try_on(overlay, TRIED_HAT)
+    _expect_look(overlay, TRIED_HAT.wzId, CAPE.wzId, "trying a hat on after that drop,")
+
+
+func _check_a_try_on_after_take_off_leaves_the_hat_off(overlay: StubbedOverlay) -> void:
+    overlay._toggle_wardrobe_menu()
+    overlay._menu_rebuild_doll_slots["hat"].pressed.emit()
+    overlay._menu_rebuild_btn_unequip.pressed.emit()
+    _expect_look(overlay, NO_HAT, NO_CAPE, "after Take off on the hat,")
+    _try_on(overlay, CAPE)
+    _expect_look(overlay, NO_HAT, CAPE.wzId, "trying the cape on after Take off,")
+
+
+func _check_a_try_on_after_dropping_the_hat_on_the_grid_leaves_it_off(overlay: StubbedOverlay) -> void:
+    overlay._toggle_wardrobe_menu()
+    _drop_on_grid(overlay, WORN_HAT)
+    _expect_look(overlay, NO_HAT, NO_CAPE, "after the hat is dropped on the grid,")
+    _try_on(overlay, CAPE)
+    _expect_look(overlay, NO_HAT, CAPE.wzId, "trying the cape on after that drop,")
+
+
+# Dropping the worn hat on its own slot changes nothing the buddy wears, but it is drawn
+# in its worn look again, so the hat tried on before is off and can be tried on again.
+func _check_dropping_the_worn_hat_on_its_slot_ends_the_try_on(overlay: StubbedOverlay) -> void:
+    _try_the_other_hat_on(overlay)
+    _drop_on_doll(overlay, WORN_HAT)
+    _expect_look(overlay, WORN_HAT.wzId, NO_CAPE, "after the worn hat is dropped on its slot,")
+    _try_on(overlay, TRIED_HAT)
+    _expect_look(overlay, TRIED_HAT.wzId, NO_CAPE, "trying the other hat on again,")
+
+
+# The buddy can buy a thing it wanted and put it on by itself while the Wardrobe shows.
+# Its worn look is then refreshed, as here.
+func _check_a_try_on_after_the_buddy_puts_the_cape_on_keeps_it(overlay: StubbedOverlay) -> void:
+    overlay._toggle_wardrobe_menu()
+    if not bool(AppState.equip_inventory_item(int(_ids[CAPE.id])).get("ok", false)):
+        _failures.append("the buddy could not put the Cape on by itself")
+    overlay._refresh_equipped_visual_state()
+    _expect_look(overlay, WORN_HAT.wzId, CAPE.wzId, "after the buddy puts the cape on,")
+    _try_on(overlay, TRIED_HAT)
+    _expect_look(overlay, TRIED_HAT.wzId, CAPE.wzId, "trying a hat on after that,")
+
+
 # Opens the Wardrobe with W and tries the other hat on, which must show.
 func _try_the_other_hat_on(overlay: StubbedOverlay) -> void:
     overlay._toggle_wardrobe_menu()
@@ -171,6 +247,19 @@ func _click(overlay: StubbedOverlay, item: Dictionary) -> void:
     var button := _slot(overlay, item)
     if button != null:
         button.pressed.emit()
+
+
+# Drops an item from the grid on the doll's slot for it, which puts it on, and a worn item
+# from the doll on the grid, which takes it off. Each drop carries what a drag from there
+# carries; a drag itself needs a mouse.
+func _drop_on_doll(overlay: StubbedOverlay, item: Dictionary) -> void:
+    var dragged := {"kind": "buddy_item", "instance_id": int(_ids[item.id])}
+    overlay._rebuild_drop_on_doll(Vector2.ZERO, dragged, str(item.equipSlot))
+
+
+func _drop_on_grid(overlay: StubbedOverlay, item: Dictionary) -> void:
+    var dragged := {"kind": "buddy_worn", "slot_id": str(item.equipSlot), "instance_id": int(_ids[item.id])}
+    overlay._rebuild_drop_on_grid(Vector2.ZERO, dragged)
 
 
 func _slot(overlay: StubbedOverlay, item: Dictionary) -> Button:
